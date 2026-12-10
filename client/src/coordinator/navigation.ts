@@ -15,11 +15,6 @@ const paths: Record<AppPage, string> = {
   settings: "/settings/appearance",
 };
 
-export function isAppPath(pathname: string): boolean {
-  const path = pathname.replace(/\/$/, "") || "/";
-  return path === "/" || path === "/settings" || Object.values(paths).includes(path);
-}
-
 export function pagePath(page: AppPage): string {
   return paths[page];
 }
