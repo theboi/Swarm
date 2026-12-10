@@ -16,6 +16,6 @@ export function createDashboardRouter(directory: string): express.Router {
     response.sendFile(page ? `${page}.html` : "index.html", { root });
   });
   router.use(express.static(root, { index: "index.html", fallthrough: true }));
-  router.use((_request, response) => response.sendFile("index.html", { root }));
+  router.use((_request, response) => response.status(404).sendFile("404.html", { root }));
   return router;
 }
