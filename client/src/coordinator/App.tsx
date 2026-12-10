@@ -7,7 +7,6 @@ import { AccountSummaryPanel } from "./components/AccountSummaryPanel.js";
 import { AccountsPage } from "./pages/AccountsPage.js";
 import { QueuedTasksPage } from "./pages/QueuedTasksPage.js";
 import { ChatsPage } from "./pages/ChatsPage.js";
-import { NotFoundPage } from "./components/NotFoundPage";
 import { LoginPage } from "./pages/LoginPage.js";
 import { CoordinatorStoreProvider, useCoordinatorStore } from "./store/coordinatorStore.js";
 import { LOCAL_ACCOUNT_ID, type AccountId } from "../shared/contracts.js";
@@ -88,7 +87,6 @@ function _App({ api }: { api: CoordinatorApi }) {
   }, [api]);
 
   if (authenticated === null) return <p role="status">Checking session.</p>;
-  if (!authenticated && window.location.pathname !== "/") return <NotFoundPage />;
   if (!authenticated) return <LoginPage api={api} onAuthenticated={() => setAuthenticated(true)} />;
   return <CoordinatorStoreProvider api={api}><AuthenticatedApp api={api} /></CoordinatorStoreProvider>;
 }
