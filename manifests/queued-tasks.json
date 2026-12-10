@@ -1,5 +1,11 @@
 {
   "schemaVersion": 2,
-  "lists": [],
+  "lists": [
+    {
+      "id": "2eb84b80-f93d-4754-a7fc-9c1f5d6894a1",
+      "name": "CS",
+      "createdAt": "2026-11-15T14:20:49.627Z"
+    }
+  ],
   "tasks": []
 }
