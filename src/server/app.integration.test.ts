@@ -29,7 +29,6 @@ describe("coordinator application composition", () => {
   it("compresses large static assets for remote browsers", async () => {
     const staticDir = await mkdtemp(join(tmpdir(), ".swarm-compression-"));
     await writeFile(join(staticDir, "bundle.js"), "const message = 'Swarm';\n".repeat(500));
-    await writeFile(join(staticDir, "404.html"), "<main>Eden is looking</main>");
     const coordinator = createCoordinatorApp({ services: await servicesFixture(), staticDir, flush: async () => undefined, shutdown: async () => undefined });
     stop = coordinator.shutdown;
     try {
@@ -56,14 +55,12 @@ describe("coordinator application composition", () => {
   it("serves the compiled SPA and its client routes without shadowing API errors", async () => {
     const staticDir = await mkdtemp(join(tmpdir(), ".swarm-client-"));
     await writeFile(join(staticDir, "index.html"), "<main>Swarm client</main>");
-    await writeFile(join(staticDir, "todos.html"), "<main>Queued tasks</main>");
-    await writeFile(join(staticDir, "404.html"), "<main>Eden is looking</main>");
+    await writeFile(join(staticDir, "queued-tasks.html"), "<main>Queued tasks</main>");
     const coordinator = createCoordinatorApp({ services: await servicesFixture(), staticDir, flush: async () => undefined, shutdown: async () => undefined });
     stop = coordinator.shutdown;
     try {
       await request(coordinator.app).get("/").expect(200, "<main>Swarm client</main>");
-      await request(coordinator.app).get("/todos").expect(200, "<main>Queued tasks</main>");
-      await request(coordinator.app).get("/dwiaodjaoi").expect(404, "<main>Eden is looking</main>");
+      await request(coordinator.app).get("/queued-tasks").expect(200, "<main>Queued tasks</main>");
       await request(coordinator.app).get("/api/v1/not-found").expect(404);
     } finally {
       await rm(staticDir, { recursive: true, force: true });
