@@ -7,7 +7,7 @@ import { AccountSummaryPanel } from "./components/AccountSummaryPanel.js";
 import { AccountsPage } from "./pages/AccountsPage.js";
 import { QueuedTasksPage } from "./pages/QueuedTasksPage.js";
 import { ChatsPage } from "./pages/ChatsPage.js";
-import { NotFoundPage } from "./components/NotFoundPage";
+import { notFound, usePathname } from "next/navigation";
 import { LoginPage } from "./pages/LoginPage.js";
 import { CoordinatorStoreProvider, useCoordinatorStore } from "./store/coordinatorStore.js";
 import { LOCAL_ACCOUNT_ID, type AccountId } from "../shared/contracts.js";
@@ -15,7 +15,7 @@ import { Toast } from "./components/Toast.js";
 import { AppearanceProvider } from "./components/AppearanceProvider";
 import { AppearanceSettings } from "./pages/AppearanceSettings";
 import { useMessageQueueDelivery } from "./pages/ChatsPage/messageQueue.js";
-import { filePath, pagePath, parseAppRoute, type AppRoute } from "./navigation.js";
+import { filePath, isAppPath, pagePath, parseAppRoute, type AppRoute } from "./navigation.js";
 
 type ChatSelection = { accountId: AccountId; threadId?: string };
 import "./styles.css";
@@ -42,6 +42,7 @@ function AuthenticatedApp({ api }: { api: CoordinatorApi }) {
   const { snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled } = useCoordinatorStore();
   useMessageQueueDelivery({ snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled, api });
   const synchronizeRoute = useCallback(() => {
+    if (!isAppPath(window.location.pathname)) return;
     const nextRoute = parseAppRoute(window.location);
     if (`${window.location.pathname}${window.location.search}` !== nextRoute.canonicalPath) window.history.replaceState(null, "", nextRoute.canonicalPath);
     setRoute(nextRoute);
@@ -81,14 +82,16 @@ function AuthenticatedApp({ api }: { api: CoordinatorApi }) {
 }
 
 function _App({ api }: { api: CoordinatorApi }) {
+  const pathname = usePathname();
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
     void api.getSession().then((session) => setAuthenticated(session.authenticated)).catch(() => setAuthenticated(false));
   }, [api]);
 
+  if (!isAppPath(pathname)) notFound();
   if (authenticated === null) return <p role="status">Checking session.</p>;
-  if (!authenticated && window.location.pathname !== "/") return <NotFoundPage />;
+  if (!authenticated && pathname !== "/") notFound();
   if (!authenticated) return <LoginPage api={api} onAuthenticated={() => setAuthenticated(true)} />;
   return <CoordinatorStoreProvider api={api}><AuthenticatedApp api={api} /></CoordinatorStoreProvider>;
 }

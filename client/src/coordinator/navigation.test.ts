@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { filePath, pagePath, parseAppRoute } from "./navigation.js";
+import { filePath, isAppPath, pagePath, parseAppRoute } from "./navigation.js";
 
 describe("navigation", () => {
+  it("rejects unknown paths before workspace routing", () => {
+    for (const path of ["/dwiaodjaoi", "/settings/unknown", "/chats/missing", "/queued-tasks"]) expect(isAppPath(path)).toBe(false);
+    for (const path of ["/", "/accounts", "/todos/", "/chats", "/settings", "/settings/appearance"]) expect(isAppPath(path)).toBe(true);
+  });
   it("retains selected list URLs on the canonical Todos destination", () => {
     expect(parseAppRoute({ pathname: "/todos", search: "?list=work%2Fnext" })).toMatchObject({ page: "todos", canonicalPath: "/todos?list=work%2Fnext" });
     expect(parseAppRoute({ pathname: "/queued-tasks", search: "" })).toMatchObject({ page: "chats", canonicalPath: "/chats" });
