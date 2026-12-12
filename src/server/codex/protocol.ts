@@ -54,6 +54,7 @@ export const APP_SERVER_METHODS = [
   "model/list",
   "fs/readFile",
   "fs/writeFile",
+  "fs/remove",
 ] as const;
 
 export type AppServerMethod = (typeof APP_SERVER_METHODS)[number];

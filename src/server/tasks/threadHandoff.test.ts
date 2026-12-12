@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { gunzipSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 
+import type { NormalizedAppServerEvent } from "../codex/appServerClient.js";
 import type { AccountId, ThreadSummary } from "../../shared/contracts.js";
 import { createJsonlContinuation, moveWithJsonl, type JsonlContinuationTarget, type MoveWithJsonlInput } from "./threadHandoff.js";
 
@@ -16,10 +17,19 @@ function summary(accountId: AccountId, id: string): ThreadSummary {
   };
 }
 
-function target(startTurn: JsonlContinuationTarget["startTurn"] = vi.fn(async () => ({}))): JsonlContinuationTarget & { startTurn: typeof startTurn } {
+function target(startTurn: JsonlContinuationTarget["startTurn"] = vi.fn(async () => ({ turn: { id: "first-turn", status: "inProgress" } }))) {
+  const listeners = new Set<(event: NormalizedAppServerEvent) => void>();
   return {
     startThread: vi.fn(async () => ({ id: "target-thread" })),
-    writeFile: vi.fn(async () => undefined),
+    writeFile: vi.fn<JsonlContinuationTarget["writeFile"]>(async () => undefined),
+    removeFile: vi.fn<JsonlContinuationTarget["removeFile"]>(async () => undefined),
+    onEvent(listener: (event: NormalizedAppServerEvent) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    turnEnded(state: string, turnId = "first-turn") {
+      for (const listener of listeners) listener({ type: "turn", accountId: "bot5", threadId: "target-thread", turnId, state });
+    },
     setThreadName: vi.fn(async () => undefined),
     startTurn,
   };
@@ -55,12 +65,13 @@ describe("createJsonlContinuation", () => {
     const continuationTarget = target(async (input) => {
       expect(input.attachments).toEqual(written);
       expect(input.text).toContain("numbered order");
+      return { turn: { id: "first-turn", status: "inProgress" } };
     });
-    continuationTarget.writeFile = async (path, content) => {
+    continuationTarget.writeFile.mockImplementation(async (path, content) => {
       if (Buffer.byteLength(content) > 1024 * 1024) throw new Error("RPC frame too large");
       written.push({ name: path.split("/").at(-1)!, path });
       contents.push(content);
-    };
+    });
     await createJsonlContinuation({
       sourceAccountId: "bot3/acc1", sourceThreadId: "source-thread", sourceName: null,
       targetAccountId: "bot8/acc1", targetCodexHome: "/Users/bot8/.swarm/codex-profiles/acc1",
@@ -69,6 +80,9 @@ describe("createJsonlContinuation", () => {
     });
     expect(contents.length).toBeGreaterThan(1);
     expect(gunzipSync(Buffer.from(contents.join(""), "base64")).toString("utf8")).toBe(jsonl);
+    expect(continuationTarget.removeFile).not.toHaveBeenCalled();
+    continuationTarget.turnEnded("completed");
+    expect(continuationTarget.removeFile.mock.calls).toEqual(written.map(({ path }) => [path]));
   });
   it("attaches a large rollout as compressed base64 text without dropping content", async () => {
     const sourceJsonl = '{"type":"event_msg","payload":{"text":"large chat"}}\n'.repeat(40_000);
@@ -137,6 +151,24 @@ describe("createJsonlContinuation", () => {
     const paths = vi.mocked(continuationTarget.writeFile).mock.calls.map(([path]) => path);
     expect(new Set(paths).size).toBe(2);
     expect(paths.every((path) => path.startsWith("/Users/bot5/.codex/"))).toBe(true);
+  });
+
+  it.each(["failed", "interrupted", "limit_exhausted"])("retains attachments after a %s continuation", async (state) => {
+    const continuationTarget = target();
+    await moveWithJsonl(moveFixture({ target: async () => continuationTarget }));
+    continuationTarget.turnEnded("completed", "unrelated-turn");
+    expect(continuationTarget.removeFile).not.toHaveBeenCalled();
+    continuationTarget.turnEnded(state);
+    expect(continuationTarget.removeFile).not.toHaveBeenCalled();
+  });
+
+  it("cleans up even when completion arrives before the start acknowledgement", async () => {
+    const continuationTarget = target(async () => {
+      continuationTarget.turnEnded("completed");
+      return { turn: { id: "first-turn", status: "inProgress" } };
+    });
+    await moveWithJsonl(moveFixture({ target: async () => continuationTarget }));
+    expect(continuationTarget.removeFile).toHaveBeenCalledWith(continuationTarget.writeFile.mock.calls[0][0]);
   });
 
   it("appends queued messages to the target continuation prompt", async () => {

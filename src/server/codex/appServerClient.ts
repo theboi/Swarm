@@ -389,6 +389,11 @@ export class AppServerClient {
     return this.rpc.request("fs/writeFile", { path, dataBase64: Buffer.from(text, "utf8").toString("base64") });
   }
 
+  removeFile(path: string): Promise<Record<string, never>> {
+    this.requireReady();
+    return this.rpc.request("fs/remove", { path, recursive: false, force: true });
+  }
+
   /** Snapshot is copied so UI consumers cannot mutate retained transcript state. */
   transcriptSnapshot(): TranscriptState {
     return {
@@ -487,7 +492,11 @@ export class AppServerClient {
     const recordParams = params as Record<string, unknown>;
     const turn = object(recordParams.turn);
     const turnId = typeof recordParams.turnId === "string" ? recordParams.turnId : typeof turn?.id === "string" ? turn.id : undefined;
-    const state = notification.method.startsWith("turn/") && turnLimitExhausted(turn) ? "limit_exhausted" : notification.method.slice("turn/".length);
+    const state = notification.method.startsWith("turn/") && turnLimitExhausted(turn)
+      ? "limit_exhausted"
+      : notification.method === "turn/completed" && turn
+        ? turnActivityState(turn) ?? "completed"
+        : notification.method.slice("turn/".length);
     if (notification.method.startsWith("turn/")) this.emit({ type: "turn", accountId: this.account, threadId: typeof threadId === "string" ? threadId : undefined, turnId, state });
     else if (notification.method.startsWith("thread/")) this.emit({ type: "thread", accountId: this.account, threadId: typeof threadId === "string" ? threadId : undefined, state: notification.method.slice("thread/".length) });
     else if (notification.method === "account/rateLimits/updated") this.emit({ type: "rate_limit", accountId: this.account, state: "updated" });

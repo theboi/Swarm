@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import type { AccountId, ChatExecutionSettings, ThreadSummary } from "../../shared/contracts.js";
+import type { NormalizedAppServerEvent } from "../codex/appServerClient.js";
 import { handoffThreadName } from "./handoff.js";
 
 export const MAX_ROLLOUT_BYTES = 128 * 1024 * 1024;
@@ -17,6 +18,8 @@ export function decodePrivateRollout(value: unknown): string {
 export interface JsonlContinuationTarget {
   startThread(): Promise<Record<string, unknown>>;
   writeFile(path: string, contents: string): Promise<unknown>;
+  removeFile(path: string): Promise<unknown>;
+  onEvent(listener: (event: NormalizedAppServerEvent) => void): () => void;
   setThreadName(threadId: string, name: string): Promise<unknown>;
   startTurn(input: {
     threadId: string;
@@ -24,7 +27,7 @@ export interface JsonlContinuationTarget {
     text: string;
     attachments: Array<{ name: string; path: string }>;
     settings?: ChatExecutionSettings;
-  }): Promise<unknown>;
+  }): Promise<{ turn: Record<string, unknown> }>;
 }
 
 export interface JsonlContinuationInput {
@@ -39,6 +42,7 @@ export interface JsonlContinuationInput {
   normalizeThread(source: Record<string, unknown>): ThreadSummary;
   settings?: ChatExecutionSettings;
   queuedMessages?: string;
+  onCleanupError?(): void;
 }
 
 /**
@@ -65,6 +69,7 @@ export interface MoveWithJsonlInput {
   onAcceptedTransferFailure?(): Promise<void>;
   settings?: ChatExecutionSettings;
   queuedMessages?: string;
+  onCleanupError?(): void;
 }
 
 function handoffFilename(sourceAccountId: AccountId, sourceThreadId: string, transferId: string): string {
@@ -97,16 +102,42 @@ export async function createJsonlContinuation(input: JsonlContinuationInput): Pr
     compressed
       ? `The attached ${filename} is the exact source rollout JSONL, gzip-compressed and base64-encoded. Stream it through base64 -D and gunzip, then continue from where the source session left off on target account ${input.targetAccountId}.`
       : `The attached ${filename} contains the exact source rollout JSONL. Continue from where the source session left off on target account ${input.targetAccountId}.`,
-    "Read the attachments from their local paths. Keep the rollout and any decoded copies outside the project checkout.",
+    "Read all attachments from their local paths before continuing. Stream any decoded content without creating copies. Swarm removes these attachments after this turn completes successfully.",
     ...(queuedMessages ? ["", queuedMessages] : []),
   ].join("\n");
-  await input.target.startTurn({
-    threadId: thread.id,
-    clientUserMessageId: input.clientUserMessageId,
-    text: prompt,
-    attachments,
-    ...(input.settings ? { settings: input.settings } : {}),
+  const { target, onCleanupError } = input;
+  const terminalTurns = new Map<string, string>();
+  let turnId: string | undefined;
+  const settle = (state: string) => {
+    unsubscribe();
+    if (state !== "completed") return;
+    void Promise.allSettled(attachments.map(async ({ path }) => target.removeFile(path))).then((results) => {
+      if (results.some((result) => result.status === "rejected")) onCleanupError?.();
+    });
+  };
+  const unsubscribe = target.onEvent((event) => {
+    if (event.type !== "turn" || event.threadId !== thread.id || event.historical || !event.turnId || !event.state) return;
+    if (!["completed", "failed", "interrupted", "limit_exhausted"].includes(event.state)) return;
+    if (!turnId) terminalTurns.set(event.turnId, event.state);
+    else if (event.turnId === turnId) settle(event.state);
   });
+  try {
+    const { turn } = await input.target.startTurn({
+      threadId: thread.id,
+      clientUserMessageId: input.clientUserMessageId,
+      text: prompt,
+      attachments,
+      ...(input.settings ? { settings: input.settings } : {}),
+    });
+    turnId = typeof turn.id === "string" ? turn.id : undefined;
+    const terminalState = turnId ? terminalTurns.get(turnId) : undefined;
+    if (terminalState) settle(terminalState);
+    else if (turn.status === "completed") settle("completed");
+    else if (!turnId || turn.status === "failed" || turn.status === "interrupted") unsubscribe();
+  } catch (error) {
+    unsubscribe();
+    throw error;
+  }
 
   return { ...thread, name: threadName };
 }
@@ -130,6 +161,7 @@ export async function moveWithJsonl(input: MoveWithJsonlInput): Promise<ThreadSu
       normalizeThread: input.normalizeThread,
       ...(input.settings ? { settings: input.settings } : {}),
       ...(input.queuedMessages ? { queuedMessages: input.queuedMessages } : {}),
+      onCleanupError: input.onCleanupError,
     });
     targetAccepted = true;
     await input.cache(thread);

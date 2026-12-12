@@ -777,6 +777,7 @@ async function createRuntime(config: SwarmConfig) {
         sourceName: sourceThread?.name ?? null,
         targetAccountId,
         targetCodexHome: codexHomeForAccount(targetAccountId),
+        onCleanupError: () => logger.warn("handoff", { event: "attachment_cleanup_failed", account: targetAccountId }),
         clientUserMessageId,
         readJsonl: readRolloutJsonl,
         target: () => liveClient(targetAccountId),
