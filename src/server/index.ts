@@ -776,7 +776,7 @@ async function createRuntime(config: SwarmConfig) {
         sourceThreadId: threadId,
         sourceName: sourceThread?.name ?? null,
         targetAccountId,
-        targetWorkspace: projectWorkspaceFor(targetAccountId),
+        targetCodexHome: codexHomeForAccount(targetAccountId),
         clientUserMessageId,
         readJsonl: readRolloutJsonl,
         target: () => liveClient(targetAccountId),

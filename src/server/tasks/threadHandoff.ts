@@ -32,7 +32,7 @@ export interface JsonlContinuationInput {
   sourceThreadId: string;
   sourceName: string | null;
   targetAccountId: AccountId;
-  targetWorkspace: string;
+  targetCodexHome: string;
   jsonl: string;
   clientUserMessageId: string;
   target: JsonlContinuationTarget;
@@ -51,7 +51,7 @@ export interface MoveWithJsonlInput {
   sourceThreadId: string;
   sourceName: string | null;
   targetAccountId: AccountId;
-  targetWorkspace: string;
+  targetCodexHome: string;
   clientUserMessageId: string;
   readJsonl(accountId: AccountId, threadId: string): Promise<string>;
   target(): Promise<JsonlContinuationTarget>;
@@ -67,8 +67,8 @@ export interface MoveWithJsonlInput {
   queuedMessages?: string;
 }
 
-function handoffFilename(sourceAccountId: AccountId, sourceThreadId: string): string {
-  const suffix = createHash("sha256").update(`${sourceAccountId}\u0000${sourceThreadId}`).digest("hex").slice(0, 12);
+function handoffFilename(sourceAccountId: AccountId, sourceThreadId: string, transferId: string): string {
+  const suffix = createHash("sha256").update(`${sourceAccountId}\u0000${sourceThreadId}\u0000${transferId}`).digest("hex").slice(0, 12);
   return `swarm-handoff-${sourceAccountId.replace(/[^A-Za-z0-9_-]/g, "-")}-${suffix}.jsonl`;
 }
 
@@ -76,14 +76,14 @@ export async function createJsonlContinuation(input: JsonlContinuationInput): Pr
   const rawThread = await input.target.startThread();
   const thread = input.normalizeThread(rawThread);
   const compressed = Buffer.byteLength(input.jsonl, "utf8") > 1024 * 1024;
-  const filename = `${handoffFilename(input.sourceAccountId, input.sourceThreadId)}${compressed ? ".gz.b64" : ""}`;
+  const filename = `${handoffFilename(input.sourceAccountId, input.sourceThreadId, input.clientUserMessageId)}${compressed ? ".gz.b64" : ""}`;
   const contents = compressed ? gzipSync(Buffer.from(input.jsonl, "utf8")).toString("base64") : input.jsonl;
   const partSize = 1024 * 1024;
   const multipart = compressed && contents.length > partSize;
   const attachments: Array<{ name: string; path: string }> = [];
   for (let offset = 0; offset < contents.length || offset === 0; offset += multipart ? partSize : contents.length || 1) {
     const name = multipart ? `${filename}.part-${String(offset / partSize + 1).padStart(3, "0")}` : filename;
-    const path = resolve(input.targetWorkspace, name);
+    const path = resolve(input.targetCodexHome, name);
     await input.target.writeFile(path, multipart ? contents.slice(offset, offset + partSize) : contents);
     attachments.push({ name, path });
   }
@@ -93,10 +93,11 @@ export async function createJsonlContinuation(input: JsonlContinuationInput): Pr
   const queuedMessages = input.queuedMessages ?? "";
   const prompt = [
     `Continue the previous chat from source account ${input.sourceAccountId} and source thread ${input.sourceThreadId}.`,
-    ...(multipart ? [`Concatenate the ${attachments.length} attached parts in numbered order to reconstruct ${filename} before decoding it.`] : []),
+    ...(multipart ? [`Stream the ${attachments.length} attached parts in numbered order into the decoder.`] : []),
     compressed
-      ? `The attached ${filename} is the exact source rollout JSONL, gzip-compressed and base64-encoded. Decode it with base64 -D followed by gunzip, then continue from where the source session left off on target account ${input.targetAccountId}.`
+      ? `The attached ${filename} is the exact source rollout JSONL, gzip-compressed and base64-encoded. Stream it through base64 -D and gunzip, then continue from where the source session left off on target account ${input.targetAccountId}.`
       : `The attached ${filename} contains the exact source rollout JSONL. Continue from where the source session left off on target account ${input.targetAccountId}.`,
+    "Read the attachments from their local paths. Keep the rollout and any decoded copies outside the project checkout.",
     ...(queuedMessages ? ["", queuedMessages] : []),
   ].join("\n");
   await input.target.startTurn({
@@ -122,7 +123,7 @@ export async function moveWithJsonl(input: MoveWithJsonlInput): Promise<ThreadSu
       sourceThreadId: input.sourceThreadId,
       sourceName: input.sourceName,
       targetAccountId: input.targetAccountId,
-      targetWorkspace: input.targetWorkspace,
+      targetCodexHome: input.targetCodexHome,
       jsonl,
       clientUserMessageId: input.clientUserMessageId,
       target: await input.target(),

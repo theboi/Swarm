@@ -32,7 +32,7 @@ function moveFixture(overrides: Partial<MoveWithJsonlInput> = {}): MoveWithJsonl
     sourceThreadId: "source-thread",
     sourceName: "Build the release",
     targetAccountId: "bot1",
-    targetWorkspace: "/Users/bot1/Dev/EdenMind",
+    targetCodexHome: "/Users/bot1/.codex",
     clientUserMessageId: "handoff-message",
     readJsonl: vi.fn(async () => "{\"type\":\"session_meta\"}\n"),
     target: vi.fn(async () => continuationTarget),
@@ -54,7 +54,7 @@ describe("createJsonlContinuation", () => {
     const contents: string[] = [];
     const continuationTarget = target(async (input) => {
       expect(input.attachments).toEqual(written);
-      expect(input.text).toContain("Concatenate");
+      expect(input.text).toContain("numbered order");
     });
     continuationTarget.writeFile = async (path, content) => {
       if (Buffer.byteLength(content) > 1024 * 1024) throw new Error("RPC frame too large");
@@ -63,7 +63,7 @@ describe("createJsonlContinuation", () => {
     };
     await createJsonlContinuation({
       sourceAccountId: "bot3/acc1", sourceThreadId: "source-thread", sourceName: null,
-      targetAccountId: "bot8/acc1", targetWorkspace: "/Users/bot8/Dev/EdenMind",
+      targetAccountId: "bot8/acc1", targetCodexHome: "/Users/bot8/.swarm/codex-profiles/acc1",
       jsonl, clientUserMessageId: "large-transfer", target: continuationTarget,
       normalizeThread: (source) => summary("bot8/acc1", String(source.id)),
     });
@@ -75,7 +75,7 @@ describe("createJsonlContinuation", () => {
     const continuationTarget = target();
     await createJsonlContinuation({
       sourceAccountId: "bot1/acc1", sourceThreadId: "source-thread", sourceName: "Large chat",
-      targetAccountId: "bot3/acc1", targetWorkspace: "/Users/bot3/Dev/EdenMind",
+      targetAccountId: "bot3/acc1", targetCodexHome: "/Users/bot3/.swarm/codex-profiles/acc1",
       jsonl: sourceJsonl, clientUserMessageId: "handoff-large", target: continuationTarget,
       normalizeThread: (source) => summary("bot3/acc1", String(source.id)),
     });
@@ -83,7 +83,7 @@ describe("createJsonlContinuation", () => {
     expect(path).toMatch(/\.jsonl\.gz\.b64$/);
     expect(compressed.length).toBeLessThan(sourceJsonl.length / 10);
     expect(gunzipSync(Buffer.from(compressed, "base64")).toString("utf8")).toBe(sourceJsonl);
-    expect(continuationTarget.startTurn).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("Decode"), attachments: [{ name: expect.stringMatching(/\.jsonl\.gz\.b64$/), path }] }));
+    expect(continuationTarget.startTurn).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("base64 -D"), attachments: [{ name: expect.stringMatching(/\.jsonl\.gz\.b64$/), path }] }));
   });
   it("creates a target-only continuation with the exact source JSONL attached", async () => {
     const continuationTarget = target();
@@ -94,7 +94,7 @@ describe("createJsonlContinuation", () => {
       sourceThreadId: "source-thread",
       sourceName: "Build the release",
       targetAccountId: "bot5",
-      targetWorkspace: "/Users/bot5/Dev/EdenMind",
+      targetCodexHome: "/Users/bot5/.codex",
       jsonl: sourceJsonl,
       clientUserMessageId: "handoff-message",
       target: continuationTarget,
@@ -102,7 +102,7 @@ describe("createJsonlContinuation", () => {
     });
 
     expect(continuationTarget.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(/swarm-handoff-bot3-[a-f0-9]{12}\.jsonl$/),
+      expect.stringMatching(/^\/Users\/bot5\/\.codex\/swarm-handoff-bot3-[a-f0-9]{12}\.jsonl$/),
       sourceJsonl,
     );
     expect(continuationTarget.setThreadName).toHaveBeenCalledWith("target-thread", "(Handoff) Build the release");
@@ -118,6 +118,27 @@ describe("createJsonlContinuation", () => {
     expect(result).toMatchObject({ id: "target-thread", accountId: "bot5", name: "(Handoff) Build the release" });
   });
 
+  it("keeps repeated transfers of the same chat in separate local files", async () => {
+    const continuationTarget = target();
+    const input = {
+      sourceAccountId: "bot3" as const,
+      sourceThreadId: "source-thread",
+      sourceName: null,
+      targetAccountId: "bot5" as const,
+      targetCodexHome: "/Users/bot5/.codex",
+      jsonl: "{}\n",
+      target: continuationTarget,
+      normalizeThread: () => summary("bot5", "target-thread"),
+    };
+
+    await createJsonlContinuation({ ...input, clientUserMessageId: "first-transfer" });
+    await createJsonlContinuation({ ...input, clientUserMessageId: "second-transfer" });
+
+    const paths = vi.mocked(continuationTarget.writeFile).mock.calls.map(([path]) => path);
+    expect(new Set(paths).size).toBe(2);
+    expect(paths.every((path) => path.startsWith("/Users/bot5/.codex/"))).toBe(true);
+  });
+
   it("appends queued messages to the target continuation prompt", async () => {
     const continuationTarget = target();
 
@@ -126,7 +147,7 @@ describe("createJsonlContinuation", () => {
       sourceThreadId: "source-thread",
       sourceName: null,
       targetAccountId: "bot5",
-      targetWorkspace: "/Users/bot5/Dev/EdenMind",
+      targetCodexHome: "/Users/bot5/.codex",
       jsonl: "{\"type\":\"session_meta\"}\n",
       clientUserMessageId: "handoff-message",
       target: continuationTarget,
@@ -147,7 +168,7 @@ describe("createJsonlContinuation", () => {
       sourceThreadId: "source-thread",
       sourceName: null,
       targetAccountId: "bot1/acc1",
-      targetWorkspace: "/Users/bot1/Dev/EdenMind",
+      targetCodexHome: "/Users/bot1/.codex",
       jsonl: "{\"type\":\"session_meta\"}\n",
       clientUserMessageId: "handoff-message",
       target: continuationTarget,
@@ -167,7 +188,7 @@ describe("createJsonlContinuation", () => {
       sourceThreadId: "source-thread",
       sourceName: "Build the release",
       targetAccountId: "bot5",
-      targetWorkspace: "/Users/bot5/Dev/EdenMind",
+      targetCodexHome: "/Users/bot5/.codex",
       jsonl: "{\"type\":\"session_meta\"}\n",
       clientUserMessageId: "handoff-message",
       target: continuationTarget,

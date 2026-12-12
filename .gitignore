@@ -11,3 +11,7 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 .DS_Store
+
+# Local Codex chat history and transfer files
+swarm-handoff-*.jsonl*
+rollout-*.jsonl*
