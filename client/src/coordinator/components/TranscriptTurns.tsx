@@ -6,10 +6,12 @@ import { TranscriptBlock } from "./TranscriptTurns/TranscriptBlock/index.js";
 import { TranscriptViewPreferences } from "./TranscriptTurns/viewPreferences.js";
 
 const RENDER_BATCH = 100;
-type Turn = { key: string; items: TranscriptItem[]; finalId?: string; visibleIds: ReadonlySet<string> };
+type Turn = { key: string; items: TranscriptItem[]; canCollapse?: boolean; visibleIds: ReadonlySet<string> };
 
 /** Keep server JSON round trips from invalidating every unchanged message. */
 export function reconcileTranscript(previous: TranscriptItem[], incoming: TranscriptItem[]): TranscriptItem[] {
+  if (previous === incoming) return previous;
+  if (previous.length === 0) return incoming;
   const key = (item: TranscriptItem) => `${item.accountId}\u0000${item.threadId}\u0000${item.turnId ?? ""}\u0000${item.id}`;
   const existing = new Map(previous.map((item) => [key(item), item]));
   const next = incoming.map((item) => {
@@ -33,26 +35,25 @@ function groupTurns(items: TranscriptItem[]): Turn[] {
   for (const turn of turns) {
     if (!turn.items[0].turnId) continue;
     const terminalStatus = turn.items.find((item) => item.turnStatus)?.turnStatus;
-    if (terminalStatus && terminalStatus !== "completed") continue;
-    const final = [...turn.items].reverse().find((item) => item.type === "agentMessage" && (
-      (item.payload.phase === "final_answer" && item.status === "completed") ||
-      (terminalStatus === "completed" && item.payload.phase !== "commentary")
-    ));
-    if (!final) continue;
-    turn.finalId = final.id;
+    if (terminalStatus === "inProgress") continue;
+    const hasFinalAnswer = turn.items.some((item) =>
+      item.type === "agentMessage" && item.payload.phase === "final_answer" && item.status === "completed",
+    );
+    if (!terminalStatus && !hasFinalAnswer) continue;
+    turn.canCollapse = true;
     // Keep the whole conversation visible, including opening prompts, steers,
     // and earlier assistant questions. Only commentary and activity are details.
-    turn.visibleIds = new Set(turn.items.filter((item) => item.type === "userMessage" || (item.type === "agentMessage" && item.payload.phase !== "commentary")).map((item) => item.id));
+    turn.visibleIds = new Set(turn.items.filter((item) => item.type === "userMessage" || item.type === "error" || (item.type === "agentMessage" && item.payload.phase !== "commentary")).map((item) => item.id));
   }
   return turns;
 }
 
 const TranscriptTurn = memo(function TranscriptTurn({ turn, initiallyVisible, activeReasoningId, onOpenMarkdown }: { turn: Turn; initiallyVisible: boolean; activeReasoningId?: string; onOpenMarkdown: (path: string) => void }) {
   const [expanded, setExpanded] = useState(false);
-  const hiddenCount = turn.finalId ? turn.items.filter((item) => item.id !== turn.finalId && !turn.visibleIds.has(item.id)).length : 0;
-  const collapsed = Boolean(turn.finalId && !expanded);
+  const hiddenCount = turn.canCollapse ? turn.items.filter((item) => !turn.visibleIds.has(item.id)).length : 0;
+  const collapsed = Boolean(turn.canCollapse && !expanded);
   const blocks = useMemo(() => {
-    const visible = turn.items.filter(item => !collapsed || item.id === turn.finalId || turn.visibleIds.has(item.id));
+    const visible = turn.items.filter(item => !collapsed || turn.visibleIds.has(item.id));
     const blocks: TranscriptItem[][] = [];
     for (let offset = 0; offset < visible.length; offset += 25) blocks.push(visible.slice(offset, offset + 25));
     return blocks;

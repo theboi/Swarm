@@ -98,13 +98,23 @@ describe("TranscriptTurns", () => {
     expect(screen.getByText("final")).toBeVisible();
   });
 
-  it("does not treat commentary, failed turns or unknown turn IDs as finished groups", () => {
-    for (const entries of [turn.slice(0, 4), turn.map((entry) => ({ ...entry, turnStatus: "failed" as const })), turn.map((entry) => ({ ...entry, turnId: null }))]) {
+  it("does not treat commentary or unknown turn IDs as finished groups", () => {
+    for (const entries of [turn.slice(0, 4), turn.map((entry) => ({ ...entry, turnId: null }))]) {
       const view = render(<TranscriptTurns items={entries} onOpenMarkdown={openFile} />);
       expect(screen.getByText("Original request")).toBeVisible();
       expect(screen.queryByRole("button", { name: /Show turn details/ })).not.toBeInTheDocument();
       view.unmount();
     }
+  });
+
+  it.each(["completed", "failed", "interrupted"] as const)("collapses details when a turn ends as %s without a final answer", (turnStatus) => {
+    render(<TranscriptTurns items={turn.slice(0, 4).map((entry) => ({ ...entry, turnStatus }))} onOpenMarkdown={openFile} />);
+    expect(screen.getByText("Original request")).toBeVisible();
+    expect(screen.queryByText("Progress update")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Show turn details/ }));
+    expect(screen.getByText("Progress update")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Hide turn details/ }));
+    expect(screen.queryByText("Progress update")).not.toBeInTheDocument();
   });
 
   it("keeps whole turn boundaries when windowing a long history", () => {
