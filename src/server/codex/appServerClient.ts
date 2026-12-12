@@ -251,7 +251,7 @@ export class AppServerClient {
       this.transcriptReads.set(threadId, read);
       await read;
     }
-    return this.transcriptSnapshot().items.filter((item) => item.threadId === threadId);
+    return this.transcript.items.filter((item) => item.threadId === threadId).map((item) => ({ ...item, payload: { ...item.payload } }));
   }
 
   async startThread(): Promise<Record<string, unknown>> {

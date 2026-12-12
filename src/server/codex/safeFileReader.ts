@@ -1,6 +1,16 @@
-import { basename, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { isMacosBotId, LOCAL_ACCOUNT_ID, type AccountId, type CodexAccountSlot } from "../../shared/contracts.js";
 import { clonePath } from "./protocol.js";
+
+const IMAGE_TYPES = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".avif", "image/avif"],
+  [".bmp", "image/bmp"],
+]);
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -26,7 +36,7 @@ function decodeBase64(value: string): Buffer {
 }
 
 /** The selected account's OS permissions own access; the checkout only resolves relative paths. */
-export async function readAccountFile(input: ReadAccountFileInput): Promise<{ path: string; filename: string; text: string }> {
+export async function readAccountFile(input: ReadAccountFileInput): Promise<{ path: string; filename: string; text: string; imageMimeType?: string }> {
   if (input.slot && input.slot.id !== input.account) throw new Error("Profile slot does not match requested account");
   if (!input.requestedPath.trim() || input.requestedPath.includes("\0")) throw new Error("A valid file path is required");
   const root = input.slot?.workspaceRoot ?? input.workspaceRoot ?? (input.account === LOCAL_ACCOUNT_ID ? process.cwd() : clonePath(input.account));
@@ -40,6 +50,8 @@ export async function readAccountFile(input: ReadAccountFileInput): Promise<{ pa
   const response = await input.appServer.readFile(target);
   const bytes = decodeBase64(response.dataBase64);
   if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("File exceeds the two MiB limit");
+  const imageMimeType = IMAGE_TYPES.get(extname(target).toLowerCase());
+  if (imageMimeType) return { path: target, filename: basename(target), text: response.dataBase64, imageMimeType };
   if (bytes.includes(0)) throw new Error("Binary files cannot be opened in the text viewer");
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }

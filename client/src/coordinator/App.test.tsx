@@ -47,6 +47,7 @@ const api: CoordinatorApi = {
   steerTurn: async () => ({ data: {} }),
   interruptTurn: async () => ({ data: {} }),
   readTranscript: async () => ({ data: [] }),
+  readRecentTranscript: async () => ({ data: { items: [], hasEarlier: false } }),
   readMarkdown: async () => ({ data: { filename: "readme.md", content: "# Readme" } }),
   decideApproval: async () => ({ data: {} }),
 };

@@ -22,6 +22,15 @@ async function workspace() {
 }
 
 describe("readAccountFile", () => {
+  it("returns raster image bytes for the selected account", async () => {
+    const dataBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFd0AAAAASUVORK5CYII=";
+    const readFile = vi.fn(async () => ({ dataBase64 }));
+    await expect(readAccountFile({ account: "bot1", requestedPath: "image.PNG", workspaceRoot: "/example", appServer: { readFile } })).resolves.toEqual({
+      path: "/example/image.PNG", filename: "image.PNG", text: dataBase64, imageMimeType: "image/png",
+    });
+    expect(readFile).toHaveBeenCalledWith("/example/image.PNG");
+  });
+
   it("resolves a Markdown read and decodes the app-server base64 response", async () => {
     const root = await workspace();
     const readFile = vi.fn(async () => ({ dataBase64: Buffer.from("# Guide\n", "utf8").toString("base64") }));

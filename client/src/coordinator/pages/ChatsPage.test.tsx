@@ -292,7 +292,7 @@ describe("ChatsPage", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible();
     expect(screen.queryByText("Message Codex")).not.toBeInTheDocument();
     expect(screen.getByText("Turn options")).toBeVisible();
-    expect(screen.getByLabelText(/^Model:/)).not.toBeVisible();
+    expect(screen.queryByLabelText(/^Model:/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New chat" }).querySelector("svg")).not.toBeNull();
   });
 
@@ -316,7 +316,7 @@ describe("ChatsPage", () => {
     await user.click(options);
     expect(screen.getByRole("group", { name: "Turn settings" })).toBeVisible();
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("group", { name: "Turn settings", hidden: true })).not.toBeVisible();
+    expect(screen.queryByRole("group", { name: "Turn settings" })).not.toBeInTheDocument();
     expect(options).toHaveFocus();
   });
 
@@ -637,7 +637,7 @@ describe("ChatsPage", () => {
     const startTurn = vi.fn(async () => ({ data: {} }));
     render(<ChatsPage snapshot={chatSnapshot} api={{ ...api, startTurn }} />);
 
-    expect(screen.queryByLabelText(/^Model:/)).not.toBeVisible();
+    expect(screen.queryByLabelText(/^Model:/)).not.toBeInTheDocument();
     await user.click(screen.getByText("Turn options"));
     await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
     await user.click(screen.getByLabelText(/^Model:/)); await user.click(screen.getByRole("radio", { name: "GPT-5.3 Codex" }));
@@ -671,14 +671,14 @@ describe("ChatsPage", () => {
     const user = userEvent.setup();
     try {
       const first = render(<ChatsPage snapshot={chatSnapshot} api={api} />);
-      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
       await user.click(screen.getByText("Turn options"));
+      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
       await user.click(screen.getByLabelText(/^Effort:/)); await user.click(screen.getByRole("radio", { name: "high" }));
       first.unmount();
 
       render(<ChatsPage snapshot={chatSnapshot} api={api} />);
-      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
       await user.click(screen.getByText("Turn options"));
+      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
 
       expect(screen.getByLabelText(/^Effort:/)).toHaveTextContent("high");
     } finally {
@@ -697,22 +697,39 @@ describe("ChatsPage", () => {
     const user = userEvent.setup();
     try {
       render(<ChatsPage snapshot={chatSnapshot} api={api} />);
-      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
       await user.click(screen.getByText("Turn options"));
+      await waitFor(() => expect(screen.getByLabelText(/^Model:/)).toHaveTextContent("GPT-5.3 Codex"));
       await user.click(screen.getByLabelText(/^Effort:/)); await user.click(screen.getByRole("radio", { name: "high" }));
 
       await user.click(screen.getByRole("button", { name: "U1 · Coordinator UI" }));
+      await user.click(screen.getByText("Turn options"));
       expect(screen.getByLabelText(/^Effort:/)).toHaveTextContent("high");
       await user.click(screen.getByLabelText(/^Effort:/)); await user.click(screen.getByRole("radio", { name: "low" }));
 
       await user.click(screen.getByRole("button", { name: "T0 · Graph planning" }));
+      await user.click(screen.getByText("Turn options"));
       expect(screen.getByLabelText(/^Effort:/)).toHaveTextContent("high");
 
       await user.click(screen.getByRole("button", { name: "New chat" }));
+      await user.click(screen.getByText("Turn options"));
       expect(screen.getByLabelText(/^Effort:/)).toHaveTextContent("low");
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("loads recent history first on mobile and fetches earlier messages on request", async () => {
+    setViewport(390);
+    const user = userEvent.setup();
+    const readRecentTranscript = vi.fn(async () => ({ data: { items: chatTranscript.slice(-1), hasEarlier: true } }));
+    const readTranscript = vi.fn(api.readTranscript);
+    render(<ChatsPage snapshot={chatSnapshot} api={{ ...api, readRecentTranscript, readTranscript }} initialThreadId="thread-1" />);
+    const loadEarlier = await screen.findByRole("button", { name: "Load earlier messages" });
+    expect(readRecentTranscript).toHaveBeenCalledWith("bot3", "thread-1");
+    expect(readTranscript).not.toHaveBeenCalled();
+    await user.click(loadEarlier);
+    await waitFor(() => expect(loadEarlier).not.toBeInTheDocument());
+    expect(readTranscript).toHaveBeenCalledWith("bot3", "thread-1");
   });
 
   it("focuses the composer and scrolls an opened chat to its latest message", async () => {
@@ -854,10 +871,24 @@ describe("ChatsPage", () => {
     const viewer = await screen.findByRole("dialog", { name: "runbook.md" });
     expect(viewer.querySelector("script")).toBeNull();
     expect(screen.getByRole("heading", { name: "Runbook" })).toBeVisible();
-    expect(screen.queryByRole("tab", { name: /Markdown preview/i })).not.toBeInTheDocument();
+    const source = within(viewer).getByRole("button", { name: "Source" });
+    await user.click(source);
+    expect(source).toHaveAttribute("aria-pressed", "true");
+    expect(within(viewer).queryByRole("heading", { name: "Runbook" })).not.toBeInTheDocument();
+    expect(viewer.querySelector("pre")).toHaveTextContent("# Runbook");
+    await user.click(source);
+    expect(within(viewer).getByRole("heading", { name: "Runbook" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Close modal" }));
     expect(screen.queryByRole("dialog", { name: "runbook.md" })).not.toBeInTheDocument();
     await waitFor(() => expect(transcript.scrollTop).toBe(144));
+  });
+
+  it("opens a supported image in the file modal", async () => {
+    const readMarkdown = vi.fn(async () => ({ data: { filename: "screen.png", content: "aGVsbG8=", imageMimeType: "image/png" } }));
+    render(<ChatsPage snapshot={chatSnapshot} api={{ ...api, readMarkdown }} openMarkdownPath="screens/screen.png" />);
+    const viewer = await screen.findByRole("dialog", { name: "screen.png" });
+    expect(within(viewer).getByRole("img", { name: "screen.png" })).toHaveAttribute("src", "data:image/png;base64,aGVsbG8=");
+    expect(within(viewer).queryByRole("button", { name: "Source" })).not.toBeInTheDocument();
   });
 
   it("opens a Markdown path supplied by the browser and clears it when the reader closes", async () => {

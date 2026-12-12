@@ -851,7 +851,7 @@ async function createRuntime(config: SwarmConfig) {
         throw error;
       }
     },
-    readMarkdown: async (id, path) => { const file = await readAccountFile({ account: id, requestedPath: path, slot: slotFor(id), workspaceRoot: workspaceFor(id), appServer: await liveClient(id) }); return { filename: file.filename, content: file.text }; },
+    readMarkdown: async (id, path) => { const file = await readAccountFile({ account: id, requestedPath: path, slot: slotFor(id), workspaceRoot: workspaceFor(id), appServer: await liveClient(id) }); return { filename: file.filename, content: file.text, imageMimeType: file.imageMimeType }; },
     decideApproval: async (id, input) => {
       const kind = input.decision === "grant_turn" || input.decision === "grant_turn_strict" ? input.decision : input.decision === "accept" || input.decision === "decline" || input.decision === "cancel" ? input.decision : input.decision === "deny" ? "deny" : undefined;
       if (!kind) throw new Error("HUMAN_APPROVAL_REQUIRED");

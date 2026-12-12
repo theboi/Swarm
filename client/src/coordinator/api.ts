@@ -25,7 +25,7 @@ export interface LaunchPreview {
   dependencies: string[];
   accounts?: LaunchAccountOption[];
 }
-export interface MarkdownDocument { filename: string; content: string; }
+export interface MarkdownDocument { filename: string; content: string; imageMimeType?: string; }
 export interface ProfileLoginResponse {
   accountId: BotProfileAccountId;
   method: "device_code" | "same_mac_browser";
@@ -66,6 +66,7 @@ export interface CoordinatorApi {
   startTurn(accountId: string, threadId: string, text: string, settings?: ChatExecutionSettings, clientUserMessageId?: string): Promise<ApiResult<unknown>>;
   steerTurn(accountId: string, threadId: string, turnId: string, text: string): Promise<ApiResult<unknown>>;
   interruptTurn(accountId: string, threadId: string, turnId: string): Promise<ApiResult<unknown>>;
+  readRecentTranscript(accountId: string, threadId: string): Promise<ApiResult<{ items: TranscriptItem[]; hasEarlier: boolean }>>;
   readTranscript(accountId: string, threadId: string): Promise<ApiResult<TranscriptItem[]>>;
   readMarkdown(accountId: string, path: string): Promise<ApiResult<MarkdownDocument>>;
   decideApproval(approval: PendingApproval, decision: string, permissions?: Record<string, unknown>): Promise<ApiResult<unknown>>;
@@ -110,9 +111,10 @@ async function terminalRequest<T>(path: string): Promise<ApiResult<T>> {
 
 export function createHttpCoordinatorApi(): CoordinatorApi {
   const transcripts = new Map<string, { etag: string; result: ApiResult<TranscriptItem[]> }>();
-  const readTranscript = async (accountId: string, threadId: string): Promise<ApiResult<TranscriptItem[]>> => {
-    const path = `/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}`;
-    const cached = transcripts.get(path);
+  const recentTranscripts = new Map<string, { etag: string; result: ApiResult<{ items: TranscriptItem[]; hasEarlier: boolean }> }>();
+  const transcriptPath = (accountId: string, threadId: string) => `/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}`;
+  const readTranscript = async <T>(path: string, cache: Map<string, { etag: string; result: ApiResult<T> }>): Promise<ApiResult<T>> => {
+    const cached = cache.get(path);
     const response = await fetch(`/api/v1${path}`, {
       credentials: "same-origin",
       cache: "no-store",
@@ -121,14 +123,14 @@ export function createHttpCoordinatorApi(): CoordinatorApi {
       headers: { "content-type": "application/json", "cache-control": "max-age=0", ...(cached ? { "if-none-match": cached.etag } : {}) },
     });
     if (response.status === 304 && cached) return cached.result;
-    const result = await response.json() as ApiResult<TranscriptItem[]>;
+    const result = await response.json() as ApiResult<T>;
     if (!response.ok && !("error" in result)) throw new Error("Coordinator request failed");
     const etag = response.headers.get("etag");
     if (response.ok && etag && !("error" in result)) {
-      transcripts.delete(path);
-      transcripts.set(path, { etag, result });
-      if (transcripts.size > 8) transcripts.delete(transcripts.keys().next().value!);
-    } else transcripts.delete(path);
+      cache.delete(path);
+      cache.set(path, { etag, result });
+      if (cache.size > 8) cache.delete(cache.keys().next().value!);
+    } else cache.delete(path);
     return result;
   };
   return {
@@ -163,7 +165,8 @@ export function createHttpCoordinatorApi(): CoordinatorApi {
     startTurn: (accountId, threadId, text, settings, clientUserMessageId) => request<unknown>(`/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}/turns`, { method: "POST", body: JSON.stringify({ text, ...(settings ? { settings } : {}), ...(clientUserMessageId ? { clientUserMessageId } : {}) }) }),
     steerTurn: (accountId, threadId, turnId, text) => request<unknown>(`/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}/steer`, { method: "POST", body: JSON.stringify({ turnId, text }) }),
     interruptTurn: (accountId, threadId, turnId) => request<unknown>(`/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}/interrupt`, { method: "POST", body: JSON.stringify({ turnId }) }),
-    readTranscript,
+    readTranscript: (accountId, threadId) => readTranscript(transcriptPath(accountId, threadId), transcripts),
+    readRecentTranscript: (accountId, threadId) => readTranscript(`${transcriptPath(accountId, threadId)}?view=recent`, recentTranscripts),
     readMarkdown: (accountId, path) => request<MarkdownDocument>(`/accounts/${encodeURIComponent(accountId)}/files/read`, { method: "POST", body: JSON.stringify({ path }) }),
     decideApproval: (approval, decision, permissions) => request<unknown>(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", body: JSON.stringify({ decision, ...(permissions ? { permissions } : {}) }) }),
   };

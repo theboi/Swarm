@@ -28,6 +28,17 @@ describe("MarkdownViewer", () => {
     expect(closed).toBe(true);
   });
 
+  it("renders the original Markdown when source view is selected", () => {
+    render(<MarkdownViewer document={{ filename: "notes.md", content: "# Notes\n\n- One" }} showSource />);
+    expect(screen.getByText("# Notes - One")).toHaveClass("file-markdown-source");
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  });
+
+  it("renders a supported image as an image", () => {
+    render(<MarkdownViewer document={{ filename: "photo.png", content: "aGVsbG8=", imageMimeType: "image/png" }} />);
+    expect(screen.getByRole("img", { name: "photo.png" })).toHaveAttribute("src", "data:image/png;base64,aGVsbG8=");
+  });
+
   it("highlights source code without parsing it as Markdown", () => {
     render(<FilePreview document={{ filename: "app.ts", content: "const heading = '# not Markdown';" }} onClose={() => undefined} />, { wrapper: EdenOverlayProvider });
 

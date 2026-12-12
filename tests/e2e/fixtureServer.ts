@@ -299,7 +299,8 @@ function attachFixtureApi(app: Express, state: FixtureState): void {
   app.get("/api/v1/accounts/:accountId/threads/:threadId", (request, response) => {
     const accountId = request.params.accountId as AccountId;
     if (!selectedThread(state, accountId, request.params.threadId)) return sendError(response, 404, "THREAD_NOT_FOUND");
-    sendData(response, state.transcripts.get(`${accountId}:${request.params.threadId}`) ?? []);
+    const items = state.transcripts.get(`${accountId}:${request.params.threadId}`) ?? [];
+    sendData(response, request.query.view === "recent" ? { items, hasEarlier: false } : items);
   });
   app.post("/api/v1/accounts/:accountId/threads", (request, response) => {
     const accountId = request.params.accountId as AccountId;

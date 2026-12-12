@@ -19,7 +19,7 @@ import { QueuedMessages } from "./ChatsPage/QueuedMessages/index.js";
 import { subagentReferences, hasActiveDescendant } from "./ChatsPage/subagents.js";
 import { turnIdFromStart, queuedTurnFromStart } from "./ChatsPage/turnStart.js";
 import type { ChatsApi, SubagentReference } from "./ChatsPage/types.js";
-import { MarkdownViewer } from "../components/MarkdownViewer.js";
+import { isMarkdownDocument, MarkdownViewer } from "../components/MarkdownViewer.js";
 import { TranscriptTurns, reconcileTranscript } from "../components/TranscriptTurns.js";
 import { ChatAccountUsage } from "./ChatsPage/ChatAccountUsage/index.js";
 import { AccountStatusIndicator } from "../components/AccountStatusIndicator.js";
@@ -113,6 +113,8 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const [loadingAccountId, setLoadingAccountId] = useState<AccountId | null>(null);
   const [pendingTarget, setPendingTarget] = useState<ChatTarget | null>(initialTarget ?? null);
   const [items, setItems] = useState<TranscriptItem[]>([]);
+  const [fullHistoryKey, setFullHistoryKey] = useState<string | null>(null);
+  const [earlierHistoryKey, setEarlierHistoryKey] = useState<string | null>(null);
   const [transcriptRevision, setTranscriptRevision] = useState(0);
   const [scrollRequest, setScrollRequest] = useState(0);
   const [draft, setDraft] = useChatDraft(accountId, isDraftChat ? null : threadId);
@@ -123,6 +125,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const [settingsByChat, setSettingsByChat] = useState<Record<string, ChatExecutionSettings>>(readChatExecutionSettings);
   const [globalSettings, setGlobalSettings] = useState<ChatExecutionSettings>(readGlobalExecutionSettings);
   const [document, setDocument] = useState<MarkdownDocument | null>(null);
+  const [showMarkdownSource, setShowMarkdownSource] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -151,7 +154,11 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const compact = useCompactPicker();
   const conversationVisible = !compact || !pickerOpen;
   itemsRef.current = items;
-  selectedTranscriptKeyRef.current = accountId && threadId && !isDraftChat && conversationVisible ? `${accountId}\u0000${threadId}` : null;
+  const selectedTranscriptKey = accountId && threadId && !isDraftChat && conversationVisible ? `${accountId}\u0000${threadId}` : null;
+  selectedTranscriptKeyRef.current = selectedTranscriptKey;
+  const recentOnly = compact && fullHistoryKey !== selectedTranscriptKey;
+  const recentOnlyRef = useRef(recentOnly);
+  recentOnlyRef.current = recentOnly;
   const scopedTranscriptRevision = transcriptRevisions?.get(`${accountId}\u0000${threadId}`) ?? 0;
   const threads = useMemo(() => {
     const listed = accountId ? threadsByAccount[accountId] ?? [] : [];
@@ -224,7 +231,11 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
     const openedKey = `${accountId}\u0000${threadId}`;
     selectedTranscriptKeyRef.current = openedKey;
     const shouldScrollToBottom = lastOpenedChatKey.current !== openedKey;
-    if (shouldScrollToBottom) lastOpenedChatKey.current = openedKey;
+    if (shouldScrollToBottom) {
+      lastOpenedChatKey.current = openedKey;
+      setItems([]);
+      setEarlierHistoryKey(null);
+    }
     const requests = transcriptRequestsRef.current;
     const state = requests.get(openedKey) ?? { running: false, pending: false, scrollOnSuccess: false };
     requests.set(openedKey, state);
@@ -237,18 +248,23 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
         while (state.pending) {
           state.pending = false;
           try {
-            const result = await api.readTranscript(accountId, threadId);
+            const requestedRecent = recentOnlyRef.current && Boolean(api.readRecentTranscript);
+            const result = requestedRecent && api.readRecentTranscript
+              ? await api.readRecentTranscript(accountId, threadId)
+              : await api.readTranscript(accountId, threadId);
             if (selectedTranscriptKeyRef.current !== openedKey) continue;
-            if ("error" in result && result.error) { if (itemsRef.current.length === 0) setError(result.error.message); continue; }
-            setItems((previous) => reconcileTranscript(previous, result.data));
-            rememberSubagents(threadId, result.data);
+            if ("error" in result && result.error) { if (itemsRef.current.length === 0 || fullHistoryKey === openedKey) setError(result.error.message); continue; }
+            const page = Array.isArray(result.data) ? { items: result.data, hasEarlier: false } : result.data;
+            setItems((previous) => reconcileTranscript(previous, page.items));
+            setEarlierHistoryKey(page.hasEarlier ? openedKey : null);
+            rememberSubagents(threadId, page.items);
             markThreadRead(accountId, threadId);
             if (state.scrollOnSuccess) {
               state.scrollOnSuccess = false;
               setScrollRequest((request) => request + 1);
             }
           } catch {
-            if (selectedTranscriptKeyRef.current === openedKey && itemsRef.current.length === 0) setError("Unable to load this chat.");
+            if (selectedTranscriptKeyRef.current === openedKey && (itemsRef.current.length === 0 || fullHistoryKey === openedKey)) setError("Unable to load this chat.");
           }
         }
       } finally {
@@ -257,7 +273,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
       }
     };
     void drain();
-  }, [api, accountId, threadId, isDraftChat, markThreadRead, rememberSubagents, transcriptRevision, liveTranscriptRevision, scopedTranscriptRevision, conversationVisible]);
+  }, [api, accountId, threadId, isDraftChat, markThreadRead, rememberSubagents, transcriptRevision, liveTranscriptRevision, scopedTranscriptRevision, conversationVisible, recentOnly, fullHistoryKey]);
 
   useEffect(() => {
     if (!accountId || !threadId || isDraftChat || !conversationVisible) return;
@@ -410,6 +426,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
       const result = await api.readMarkdown(accountId, path);
       if (requestId !== markdownRequestId.current) return;
       if ("error" in result && result.error) return reportError(result.error.message);
+      setShowMarkdownSource(false);
       setDocument(result.data);
       openedMarkdownPath.current = path;
       openedMarkdownAccountId.current = accountId;
@@ -652,7 +669,11 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
 
   const fileModal = useEdenModal({
     title: document?.filename ?? "File", size: "wide", open: Boolean(document),
-    onClose: closeMarkdown, content: document ? <MarkdownViewer document={document} /> : null,
+    onClose: closeMarkdown,
+    utilityButtons: document && isMarkdownDocument(document) ? (
+      <EdenButton type="button" appearance="borderless" density="superCompact" aria-pressed={showMarkdownSource} onClick={() => setShowMarkdownSource((value) => !value)}>Source</EdenButton>
+    ) : undefined,
+    content: document ? <MarkdownViewer key={markdownRequestId.current} document={document} showSource={showMarkdownSource} /> : null,
   });
   const subagentModal = useEdenModal({
     title: openSubagent ? `Subagent ${openSubagent.label}` : "Subagent", size: "wide",
@@ -662,7 +683,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const moveModal = useEdenModal({
     title: "Move to another account", open: moveOpen, dismissible: !moving,
     onClose: () => setMoveOpen(false),
-    description: `The original chat will remain on ${accountId}. Swarm will attach its JSONL to a new chat on the selected account and ask it to continue from that session.`,
+    description: `The original chat will remain on ${accountId}. Swarm will copy the chat history on the Swarm host and attach it to a new chat on the selected account.`,
     content: continuationAccounts.length ? <EdenRadioCardGroup label="New chat account" name="continuation-account" value={moveTarget ?? ""} disabled={moving}
       options={continuationAccounts.map(account => ({ value: account.id, label: account.id }))}
       onValueChange={value => { const account = continuationAccounts.find(account => account.id === value); if (account) setMoveTarget(account.id); }} /> : <p>No other signed-in account is available.</p>,
@@ -723,7 +744,10 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
             return <EdenButton density="superCompact" appearance="borderless" isFloating={false} key={decision} type="button" disabled={missingPermissions} onClick={() => void run(() => api.decideApproval(approval, decision, permissions), "Approval response sent.")}>{approvalLabel(decision)}</EdenButton>;
           })}</div></section>)}</div> : null}
           {subagents.length ? <nav className="subagent-pills" aria-label="Subagents">{subagents.map((subagent) => <EdenButton density="superCompact" appearance="secondary" isFloating={false} className="subagent-pill" key={subagent.threadId} type="button" aria-label={`Open subagent ${subagent.label}`} onClick={() => setOpenSubagent(subagent)}><EdenIcon name="network" aria-hidden="true" size={14} strokeWidth={1.75} /><span>{subagent.label}</span>{activeTurnKeys.has(`${accountId}\u0000${subagent.threadId}`) || activeThreadIds.has(subagent.threadId) ? <span className="loading-spinner" aria-label={`${subagent.label} working`} role="img" /> : null}</EdenButton>)}</nav> : null}
-          <div className="transcript-region"><div className="transcript-scroll" data-testid="transcript-scroll" ref={scrollRef} aria-label="Conversation">{items.length ? <TranscriptTurns key={`${accountId}:${threadId}`} items={items} activeReasoningId={liveReasoningId} onOpenMarkdown={openMarkdown} /> : <div className="transcript-empty"><EdenIcon name="messageSquarePlus" aria-hidden="true" size={20} strokeWidth={1.5} /><p>{isDraftChat ? "Your chat will be created when you send the first message." : selectedThread ? "No messages in this chat yet." : "Choose a chat to view its messages."}</p></div>}{isThinking && !liveReasoningId ? <div className="transcript-working" aria-label="Codex is working"><span className="loading-spinner" aria-hidden="true" /><span>Thinking… Live updates will appear here.</span></div> : null}</div><div className="transcript-jump-controls" aria-label="Chat scroll controls"><EdenButton density="superCompact" appearance="secondary" isFloating type="button" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={scrollToBottom}><EdenIcon name="arrowDown" aria-hidden="true" size={16} /></EdenButton></div></div>
+          <div className="transcript-region"><div className="transcript-scroll" data-testid="transcript-scroll" ref={scrollRef} aria-label="Conversation">{earlierHistoryKey && earlierHistoryKey === selectedTranscriptKey ? <EdenButton type="button" density="superCompact" appearance="borderless" onClick={() => {
+            setFullHistoryKey(earlierHistoryKey);
+            setTranscriptRevision((revision) => revision + 1);
+          }}>Load earlier messages</EdenButton> : null}{items.length ? <TranscriptTurns key={`${accountId}:${threadId}`} items={items} activeReasoningId={liveReasoningId} onOpenMarkdown={openMarkdown} /> : <div className="transcript-empty"><EdenIcon name="messageSquarePlus" aria-hidden="true" size={20} strokeWidth={1.5} /><p>{isDraftChat ? "Your chat will be created when you send the first message." : selectedThread ? "No messages in this chat yet." : "Choose a chat to view its messages."}</p></div>}{isThinking && !liveReasoningId ? <div className="transcript-working" aria-label="Codex is working"><span className="loading-spinner" aria-hidden="true" /><span>Thinking… Live updates will appear here.</span></div> : null}</div><div className="transcript-jump-controls" aria-label="Chat scroll controls"><EdenButton density="superCompact" appearance="secondary" isFloating type="button" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={scrollToBottom}><EdenIcon name="arrowDown" aria-hidden="true" size={16} /></EdenButton></div></div>
           {limitExhausted ? <section className="chat-limit-notice" aria-label="Session limit reached" role="status"><p>{resumeStatus}</p></section> : null}
           {resumeNeedsSignIn && !limitExhausted && accountId ? <section className="chat-limit-notice" aria-label="Account sign-in required" role="status"><p>{`Sign in to ${accountId} to send messages.`}</p></section> : null}
           <form className="chat-compose" onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>

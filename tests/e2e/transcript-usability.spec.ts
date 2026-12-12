@@ -8,7 +8,11 @@ async function openChat(page: Page, items?: TranscriptItem[], width = 1440, snap
   // Other journeys archive chats; this read-only view must not depend on their state.
   await page.route("**/api/v1/snapshot", route => route.fulfill({ json: { data: fixture.snapshot } }));
   await page.route("**/api/v1/accounts/bot3/threads", route => route.fulfill({ json: { data: fixture.snapshot.threads.filter(thread => thread.accountId === "bot3") } }));
-  await page.route("**/api/v1/accounts/bot3/threads/thread-1", route => route.fulfill({ json: { data: items ?? fixture.transcripts.get("bot3:thread-1") } }));
+  await page.route(/\/api\/v1\/accounts\/bot3\/threads\/thread-1(?:\?view=recent)?$/, route => {
+    const transcript = items ?? fixture.transcripts.get("bot3:thread-1") ?? [];
+    const recent = new URL(route.request().url()).searchParams.get("view") === "recent";
+    return route.fulfill({ json: { data: recent ? { items: transcript, hasEarlier: false } : transcript } });
+  });
   await page.setViewportSize({ width, height: 1000 });
   await page.goto("/");
   await page.getByLabel("Email").fill(FIXTURE_CREDENTIALS.email);

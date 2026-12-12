@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPasswordHash } from "../auth/password.js";
 import { LoginThrottle, SessionStore } from "../auth/sessionStore.js";
 import { createTotpVerifier, totpAt } from "../auth/totp.js";
-import type { AccountSnapshot, CoordinatorSnapshot, HealthSnapshot, ProfileLoginChallenge } from "../../shared/contracts.js";
+import type { AccountSnapshot, CoordinatorSnapshot, HealthSnapshot, ProfileLoginChallenge, TranscriptItem } from "../../shared/contracts.js";
 import { createApiRouter, type CoordinatorRouteServices } from "./routes.js";
 
 const health: HealthSnapshot = {
@@ -302,6 +302,24 @@ describe("coordinator HTTP routes", () => {
     await agent.post("/api/v1/accounts/bot1/threads/thread-1/turns").set("origin", origin).send({ text: "Follow up." }).expect(409, {
       error: { code: "TURN_ACTIVE", message: "This chat is already working. Use Steer to guide it." },
     });
+  });
+
+  it("returns recent chat history without cutting the first included turn", async () => {
+    const { app, services } = await fixture();
+    const items: TranscriptItem[] = Array.from({ length: 50 }, (_, index) => ({
+      id: `item-${index}`, accountId: "bot1", threadId: "thread-1",
+      turnId: `turn-${Math.floor(index / 4)}`, type: "agentMessage", status: "completed",
+      createdAt: null, payload: { text: "Message" },
+    }));
+    vi.mocked(services.readTranscript).mockResolvedValue(items);
+    const session = await services.sessions.createSession("claudio@example.test");
+    const path = "/api/v1/accounts/bot1/threads/thread-1";
+    const cookie = `swarm_session=${session}`;
+    await request(app).get(`${path}?view=recent`).expect(401);
+    await request(app).get(`${path}?view=recent`).set("Cookie", cookie).expect(200, {
+      data: { items: items.slice(8), hasEarlier: true },
+    });
+    await request(app).get(path).set("Cookie", cookie).expect(200, { data: items });
   });
 
   it("validates and forwards a cross-account chat continuation", async () => {

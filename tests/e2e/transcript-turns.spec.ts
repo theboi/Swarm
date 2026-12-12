@@ -14,7 +14,10 @@ for (const width of [320, 375, 768, 1280]) {
       item("steer", "userMessage", "Keep the final answer short"),
       item("answer", "agentMessage", "Final answer", "final_answer"),
     ];
-    await page.route("**/api/v1/accounts/bot3/threads/thread-1", (route) => route.fulfill({ json: { data: items } }));
+    await page.route(/\/api\/v1\/accounts\/bot3\/threads\/thread-1(?:\?view=recent)?$/, route => {
+      const recent = new URL(route.request().url()).searchParams.get("view") === "recent";
+      return route.fulfill({ json: { data: recent ? { items, hasEarlier: false } : items } });
+    });
     await page.goto("/");
     await page.getByLabel("Email").fill(FIXTURE_CREDENTIALS.email);
     await page.getByLabel("Password").fill(FIXTURE_CREDENTIALS.password);

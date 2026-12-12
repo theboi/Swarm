@@ -4,7 +4,7 @@ import { QueuedTasks } from "../tasks/queuedTasks.js";
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 
-import { isBotProfileAccountId, isMacosBotId, type AccountId, type AccountSnapshot, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type ChatModelOption, type CoordinatorSnapshot, type DispatchOrigin, type HealthSnapshot, type MacosBotId, type ManifestPass, type PendingApproval, type ProfileLoginChallenge } from "../../shared/contracts.js";
+import { isBotProfileAccountId, isMacosBotId, type AccountId, type AccountSnapshot, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type ChatModelOption, type CoordinatorSnapshot, type DispatchOrigin, type HealthSnapshot, type MacosBotId, type ManifestPass, type PendingApproval, type ProfileLoginChallenge, type TranscriptItem } from "../../shared/contracts.js";
 import { verifyPassword } from "../auth/password.js";
 import { LoginThrottle, resolveLoginSource, SessionStore } from "../auth/sessionStore.js";
 import { type createTotpVerifier } from "../auth/totp.js";
@@ -36,7 +36,7 @@ export interface CoordinatorRouteServices {
   previewLaunch(taskId: string, accountId?: AccountId, pass?: ManifestPass): Promise<unknown>;
   launch(taskId: string, input: { accountId?: AccountId; prompt?: string; settings?: ChatExecutionSettings; pass?: ManifestPass; origin?: DispatchOrigin }): Promise<unknown>;
   listThreads(accountId: AccountId): Promise<unknown>;
-  readTranscript(accountId: AccountId, threadId: string): Promise<unknown>;
+  readTranscript(accountId: AccountId, threadId: string): Promise<TranscriptItem[]>;
   startThread(accountId: AccountId): Promise<unknown>;
   moveThreadToAccount(sourceAccountId: AccountId, threadId: string, targetAccountId: AccountId, settings?: ChatExecutionSettings): Promise<unknown>;
   renameThread(accountId: AccountId, threadId: string, name: string): Promise<void>;
@@ -44,7 +44,7 @@ export interface CoordinatorRouteServices {
   startTurn(accountId: AccountId, threadId: string, input: { text: string; clientUserMessageId?: string; settings?: ChatExecutionSettings }): Promise<unknown>;
   steerTurn(accountId: AccountId, threadId: string, input: { text: string; turnId: string; clientUserMessageId?: string }): Promise<void>;
   interruptTurn(accountId: AccountId, threadId: string, input: { turnId: string; audit: InterruptRequestAuditContext }): Promise<void>;
-  readMarkdown(accountId: AccountId, path: string): Promise<{ filename: string; content: string }>;
+  readMarkdown(accountId: AccountId, path: string): Promise<{ filename: string; content: string; imageMimeType?: string }>;
   decideApproval(id: string, input: { decision: string; permissions?: Record<string, unknown> }): Promise<void>;
   allowedOrigins(): ReadonlySet<string>;
 }
@@ -244,7 +244,16 @@ export function createApiRouter(services: CoordinatorRouteServices) {
   router.post("/accounts/:account/threads", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; } sendData(response, await services.startThread(id)); }));
   router.post("/accounts/:account/threads/:thread/limit-resume", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); const enabled = record(request.body).enabled; if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; } if (typeof enabled !== "boolean") { apiError(response, 400, "INVALID_REQUEST", "Automatic resume enabled must be a boolean"); return; } sendData(response, await services.setLimitResumeEnabled(id, param(request.params.thread), enabled)); }));
   router.post("/accounts/:account/threads/:thread/move", ...securedMutation, asyncRoute(async (request, response) => { const source = account(request.params.account); const body = record(request.body); const target = account(body.targetAccountId); const settings = executionSettings(body.settings); if (!source || !target || source === target) { apiError(response, 400, "INVALID_REQUEST", "Choose a different known account"); return; } if (settings === null) { apiError(response, 400, "INVALID_REQUEST", "Invalid chat execution settings"); return; } sendData(response, await services.moveThreadToAccount(source, param(request.params.thread), target, settings)); }));
-  router.get("/accounts/:account/threads/:thread", requireSession(services.sessions), asyncRoute(async (request, response) => { const id = account(request.params.account); if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; } sendData(response, await services.readTranscript(id, param(request.params.thread))); }));
+  router.get("/accounts/:account/threads/:thread", requireSession(services.sessions), asyncRoute(async (request, response) => {
+    const id = account(request.params.account);
+    if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; }
+    const items = await services.readTranscript(id, param(request.params.thread));
+    if (request.query.view !== "recent") { sendData(response, items); return; }
+    let start = Math.max(0, items.length - 40);
+    const firstTurnId = items[start]?.turnId;
+    while (start > 0 && firstTurnId && items[start - 1].turnId === firstTurnId) start--;
+    sendData(response, { items: items.slice(start), hasEarlier: start > 0 });
+  }));
   router.post("/accounts/:account/threads/:thread/name", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); const name = text(record(request.body).name, "name")?.trim(); if (!id || !name || name.length > 200) { apiError(response, 400, "INVALID_REQUEST", "A known account and chat name of at most 200 characters are required"); return; } await services.renameThread(id, param(request.params.thread), name); sendData(response, {}); }));
   router.post("/accounts/:account/threads/:thread/archive", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; } await services.archiveThread(id, param(request.params.thread)); sendData(response, {}); }));
   router.post("/accounts/:account/threads/:thread/turns", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); const body = record(request.body); const value = text(body.text, "text"); const settings = executionSettings(body.settings); if (!id || !value) { apiError(response, 400, "INVALID_REQUEST", "A known account and text are required"); return; } if (settings === null) { apiError(response, 400, "INVALID_REQUEST", "Invalid chat execution settings"); return; } sendData(response, await services.startTurn(id, param(request.params.thread), { text: value, clientUserMessageId: text(body.clientUserMessageId, "clientUserMessageId"), ...(settings ? { settings } : {}) })); }));
