@@ -215,8 +215,12 @@ describe("AppServerClient", () => {
     const rpc = {
       connect: vi.fn(async () => undefined),
       initializeAndReadAccount: vi.fn(async () => ({ account: null, requiresOpenaiAuth: true })),
-      request: vi.fn(async (method: string) => {
-        if (method === "account/login/start") return { loginId: "login-1", verificationUrl: "https://auth.example.test/device", userCode: "ABCD-EFGH" };
+      request: vi.fn(async (method: string, params?: { type?: string }) => {
+        if (method === "account/login/start") {
+          return params?.type === "chatgpt"
+            ? { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example.test/browser" }
+            : { type: "chatgptDeviceCode", loginId: "login-1", verificationUrl: "https://auth.example.test/device", userCode: "ABCD-EFGH" };
+        }
         if (method === "account/login/cancel") return {};
         throw new Error(`Unexpected request: ${method}`);
       }),
@@ -235,7 +239,7 @@ describe("AppServerClient", () => {
 
     await expect(client.connect()).resolves.toEqual({ account: null, requiresOpenaiAuth: true });
     await expect(client.startDeviceLogin()).resolves.toMatchObject({ accountId: "bot1/acc1", loginId: "login-1", method: "device_code", userCode: "ABCD-EFGH" });
-    await expect(client.startBrowserLogin()).resolves.toMatchObject({ accountId: "bot1/acc1", loginId: "login-1", method: "same_mac_browser" });
+    await expect(client.startBrowserLogin()).resolves.toMatchObject({ accountId: "bot1/acc1", loginId: "login-1", method: "same_mac_browser", verificationUrl: "https://auth.example.test/browser" });
     await client.cancelLogin("login-1");
     await expect(client.listModels()).rejects.toThrow("ACCOUNT_AUTH_REQUIRED");
     await expect(client.startThread()).rejects.toThrow("ACCOUNT_AUTH_REQUIRED");

@@ -1,7 +1,7 @@
 import { EdenButton } from "@/components/primitives/EdenButton/EdenButton";
 import { useEffect, useState } from "react";
 
-import type { BotProfileAccountId } from "../../shared/contracts.js";
+import type { InteractiveLoginAccountId } from "../../shared/contracts.js";
 import type { ProfileLoginResponse } from "../api.js";
 
 type ProfileLoginError = { code?: string; message: string };
@@ -24,10 +24,10 @@ function resultOrThrow<T>(result: { data: T } | { error: ProfileLoginError }): T
 
 /** Device details are intentionally ephemeral React state; they are never persisted or sent back to the API. */
 export function ProfileLoginDialog({ accountId, challenge: initialChallenge, onStart, onCancel, onClose, onPendingChange }: {
-  accountId: BotProfileAccountId;
+  accountId: InteractiveLoginAccountId;
   challenge: ProfileLoginResponse;
-  onStart: (accountId: BotProfileAccountId, method: ProfileLoginResponse["method"]) => Promise<{ data: ProfileLoginResponse } | { error: ProfileLoginError }>;
-  onCancel: (accountId: BotProfileAccountId) => Promise<{ data: unknown } | { error: ProfileLoginError }>;
+  onStart: (accountId: InteractiveLoginAccountId, method: ProfileLoginResponse["method"]) => Promise<{ data: ProfileLoginResponse } | { error: ProfileLoginError }>;
+  onCancel: (accountId: InteractiveLoginAccountId) => Promise<{ data: unknown } | { error: ProfileLoginError }>;
   onClose: () => void;
   onPendingChange: (pending: boolean) => void;
 }) {
@@ -71,7 +71,7 @@ export function ProfileLoginDialog({ accountId, challenge: initialChallenge, onS
   };
 
   return <div className="profile-login-content">
-        <p>Complete sign-in in the verification page, then return here.</p>
+        <p>Open the verification page and sign in to ChatGPT. If Swarm shows a code, enter it on that page.</p>
         {challenge.userCode ? <div className="profile-login-dialog__code"><span>Verification code</span><output aria-label="Verification code">{expired ? "Expired" : challenge.userCode}</output></div> : <p className="profile-login-dialog__browser">Browser sign-in is ready. Continue in the verification page.</p>}
         {expired ? <p role="alert">This sign-in code expired. Select Retry to start a new one.</p> : null}
         {error ? <p role="alert">{error}</p> : null}

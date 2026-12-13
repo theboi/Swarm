@@ -262,8 +262,13 @@ once to resolve it. Before a usage-limit stop, Swarm attempts a Git checkpoint;
 a failed checkpoint is surfaced for manual resolution but does not block a
 JSONL-based account move.
 
-If an account needs Codex authentication, sign in manually from the coordinator
-account using the displayed account-specific command. For example, when the
+If the local account or an existing bot profile needs Codex authentication,
+select **Login to** on its Accounts card. Open the verification page, sign in
+to ChatGPT, and enter the code shown in Swarm. Swarm closes the dialog when
+the account connects.
+
+For manual sign-in, use the displayed account-specific command from the
+coordinator account. For example, when the
 configured CLI is at its default path:
 
 ```sh

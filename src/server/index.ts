@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import dotenv from "dotenv";
 import { spawn as spawnPty } from "node-pty";
 
-import { isBotProfileAccountId, isMacosBotId, LOCAL_ACCOUNT_ID, type AccountId, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type CodexAccountSlot, type CoordinatorSnapshot, type DispatchRecord, type HealthSnapshot, type LimitResumeRecord, type LocalWorkspaceSnapshot, type MacosBotId, type ManifestPass, type RateLimitWindow, type TaskManifest, type TaskNode, type TaskReadiness, type ThreadSummary, type WorkerAssignmentRecord } from "../shared/contracts.js";
+import { isBotProfileAccountId, isMacosBotId, LOCAL_ACCOUNT_ID, supportsInteractiveLogin, type InteractiveLoginAccountId, type AccountId, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type CodexAccountSlot, type CoordinatorSnapshot, type DispatchRecord, type HealthSnapshot, type LimitResumeRecord, type LocalWorkspaceSnapshot, type MacosBotId, type ManifestPass, type RateLimitWindow, type TaskManifest, type TaskNode, type TaskReadiness, type ThreadSummary, type WorkerAssignmentRecord } from "../shared/contracts.js";
 import { DESKTOP_APPLICATION_PROCESS_PATTERN } from "./accounts/desktopProcessDetector.js";
 import { LoginCoordinator } from "./accounts/loginCoordinator.js";
 import { PrimaryProfileManager } from "./accounts/primaryProfileManager.js";
@@ -264,7 +264,7 @@ async function createRuntime(config: SwarmConfig) {
   accounts = new AccountManager({
     launcher,
     codexBin: config.codexBin,
-    isLoginPending: (account) => isBotProfileAccountId(account) && Boolean(loginCoordinator?.challengeState(account)),
+    isLoginPending: (account) => supportsInteractiveLogin(account) && Boolean(loginCoordinator?.challengeState(account)),
     onRateLimitReadError: (account, error) => logger.warn("accounts", { event: "rate_limits_read_failed", account, error: error instanceof Error ? error.message : "failed" }),
     credentialVersion: async (account) => {
       try {
@@ -337,7 +337,7 @@ async function createRuntime(config: SwarmConfig) {
         }
         publishRuntimeEvent(event.type, { accountId: event.accountId, ...(event.threadId ? { threadId: event.threadId } : {}), ...(event.turnId ? { turnId: event.turnId } : {}), ...(event.state ? { state: event.state } : {}), ...(event.historical ? { historical: true } : {}) });
       });
-      if (isBotProfileAccountId(handle.account) && loginCoordinator) loginCoordinator.bindAppServer(handle.account, client);
+      if (supportsInteractiveLogin(handle.account) && loginCoordinator) loginCoordinator.bindAppServer(handle.account, client);
       return client;
     },
   });
@@ -568,7 +568,7 @@ async function createRuntime(config: SwarmConfig) {
     timer.unref();
     limitResumeTimers.set(key, timer);
   };
-  const profileClient = async (accountId: BotProfileAccountId): Promise<AppServerClient> => {
+  const loginClient = async (accountId: InteractiveLoginAccountId): Promise<AppServerClient> => {
     const current = accounts.preAuthClient(accountId);
     if (current instanceof AppServerClient && current.isConnected()) return current;
     await accounts.connect({ account: accountId, password: passwordFor(accountId) }).catch((error) => {
@@ -584,8 +584,8 @@ async function createRuntime(config: SwarmConfig) {
     repositoryUrl: config.repositoryUrl,
     passwordFor: (bot) => config.accountPasswords[bot],
   });
-  const loginExpiryTimers = new Map<BotProfileAccountId, NodeJS.Timeout>();
-  const clearLoginExpiry = (accountId: BotProfileAccountId): void => {
+  const loginExpiryTimers = new Map<InteractiveLoginAccountId, NodeJS.Timeout>();
+  const clearLoginExpiry = (accountId: InteractiveLoginAccountId): void => {
     const timer = loginExpiryTimers.get(accountId);
     if (timer) clearTimeout(timer);
     loginExpiryTimers.delete(accountId);
@@ -593,7 +593,7 @@ async function createRuntime(config: SwarmConfig) {
   loginCoordinator = new LoginCoordinator({
     fingerprintSalt: config.sessionSecret,
     start: async (accountId, method) => {
-      const client = await profileClient(accountId);
+      const client = await loginClient(accountId);
       return method === "device_code" ? client.startDeviceLogin() : client.startBrowserLogin();
     },
     cancel: async (accountId, loginId) => {

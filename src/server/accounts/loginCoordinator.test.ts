@@ -55,18 +55,21 @@ describe("LoginCoordinator", () => {
     expect(coordinator.connectedAccount("bot2/acc1")).toBe(true);
   });
 
-  it("re-reads the account after a login-completed notification instead of using notification data", async () => {
-    const { coordinator } = fixture();
+  it.each(["bot1/acc1", "claudiothe"] as const)("re-reads %s after a login-completed notification", async (accountId) => {
+    const onCompletion = vi.fn();
+    const { start, cancel } = fixture();
+    const coordinator = new LoginCoordinator({ start, cancel, fingerprintSalt: "test-only-salt", onCompletion });
     const listeners = new Set<(event: { type: "account"; state?: string }) => void>();
     const readAccount = vi.fn(async () => ({ account: { email: "person@example.test", workspace: "Personal", planType: "Pro" }, requiresOpenaiAuth: false }));
-    const stop = coordinator.bindAppServer("bot1/acc1", {
+    const stop = coordinator.bindAppServer(accountId, {
       onEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       readAccount,
     });
-    await coordinator.start("bot1/acc1", "device_code");
+    await coordinator.start(accountId, "device_code");
 
     for (const listener of listeners) listener({ type: "account", state: "login_completed" });
-    await vi.waitFor(() => expect(coordinator.connectedAccount("bot1/acc1")).toBe(true));
+    await vi.waitFor(() => expect(onCompletion).toHaveBeenCalledWith(accountId, { email: "person@example.test", workspace: "Personal", planType: "Pro" }));
+    expect(coordinator.challengeState(accountId)).toBeUndefined();
     expect(readAccount).toHaveBeenCalledOnce();
     stop();
   });

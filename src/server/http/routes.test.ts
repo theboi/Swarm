@@ -35,7 +35,7 @@ async function fixture(queuePath?: string) {
     resolveAccountId: (value) => value === "claudiothe" || value === "bot1" || value === "bot2" || value === "bot1/acc2" ? value : undefined,
     makePrimary: vi.fn(async (): Promise<AccountSnapshot[]> => [{ id: "bot1/acc2", macosUser: "bot1", accountNumber: 2, workspaceRoot: "/Users/bot1/Dev/EdenMind-acc2", isPrimary: true, connection: "disconnected", authentication: "unknown", rateLimits: [], activeTurns: 0, lastAssignedAt: null }]),
     addAccount: vi.fn(async (): Promise<AccountSnapshot> => ({ id: "bot1/acc2", macosUser: "bot1", accountNumber: 2, workspaceRoot: "/Users/bot1/Dev/EdenMind-acc2", connection: "disconnected", authentication: "unknown", rateLimits: [], activeTurns: 0, lastAssignedAt: null })),
-    startAccountLogin: vi.fn(async (): Promise<ProfileLoginChallenge> => ({ accountId: "bot1/acc2", loginId: "private-login-id", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1000 })),
+    startAccountLogin: vi.fn(async (accountId: ProfileLoginChallenge["accountId"]): Promise<ProfileLoginChallenge> => ({ accountId, loginId: "private-login-id", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1000 })),
     cancelAccountLogin: vi.fn(async () => undefined),
     connectAccount: vi.fn(async () => ({ id: "bot1" })),
     disconnectAccount: vi.fn(async () => undefined),
@@ -218,6 +218,10 @@ describe("coordinator HTTP routes", () => {
     await agent.post("/api/v1/auth/complete").set("origin", localOrigin).send({ challengeId: challenge.body.data.challengeId, code: totpAt("JBSWY3DPEHPK3PXP", Date.now()) });
     await agent.post("/api/v1/accounts/bot9%2Facc2/login").set("origin", localOrigin).send({ method: "device_code" }).expect(400, { error: { code: "INVALID_REQUEST", message: "A known profile account and supported login method are required" } });
     origins.add("https://swarm.example.test");
+    const localLogin = await agent.post("/api/v1/accounts/claudiothe/login").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({ method: "device_code" }).expect(200);
+    expect(localLogin.body.data).toEqual({ accountId: "claudiothe", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1000 });
+    await agent.post("/api/v1/accounts/claudiothe/login/cancel").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({}).expect(200);
+    expect(services.cancelAccountLogin).toHaveBeenCalledWith("claudiothe");
     await agent.post("/api/v1/accounts/bot1%2Facc2/login").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({ method: "same_mac_browser" }).expect(403, { error: { code: "AUTH_INVALID", message: "Browser login must be started from the local Swarm dashboard" } });
     expect(services.startAccountLogin).not.toHaveBeenCalledWith("bot1/acc2", "same_mac_browser");
   });

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 
-import type { AccountIdentityDisplay, BotProfileAccountId, ProfileLoginChallenge } from "../../shared/contracts.js";
+import { LOCAL_ACCOUNT_ID, type AccountIdentityDisplay, type InteractiveLoginAccountId, type ProfileLoginChallenge } from "../../shared/contracts.js";
 
 export type LoginMethod = ProfileLoginChallenge["method"];
 
 export interface PublicLoginChallenge {
-  accountId: BotProfileAccountId;
+  accountId: InteractiveLoginAccountId;
   method: LoginMethod;
   verificationUrl: string;
   expiresAt: number;
@@ -17,7 +17,7 @@ export interface LoginCompletionAppServer {
 }
 
 export class LoginCoordinatorError extends Error {
-  constructor(readonly code: "LOGIN_EXPIRED" | "LOGIN_CANCELLED" | "IDENTITY_ALREADY_CONNECTED" | "DEVICE_AUTH_UNAVAILABLE", message: string = code) {
+  constructor(readonly code: "LOGIN_EXPIRED" | "LOGIN_CANCELLED" | "IDENTITY_ALREADY_CONNECTED" | "DEVICE_AUTH_UNAVAILABLE" | "PAID_PLAN_REQUIRED", message: string = code) {
     super(message);
   }
 }
@@ -25,20 +25,20 @@ export class LoginCoordinatorError extends Error {
 type PendingChallenge = ProfileLoginChallenge & { startedAt: number };
 
 export class LoginCoordinator {
-  private readonly pending = new Map<BotProfileAccountId, PendingChallenge>();
-  private readonly fingerprintByAccount = new Map<BotProfileAccountId, string>();
-  private readonly accountByFingerprint = new Map<string, BotProfileAccountId>();
+  private readonly pending = new Map<InteractiveLoginAccountId, PendingChallenge>();
+  private readonly fingerprintByAccount = new Map<InteractiveLoginAccountId, string>();
+  private readonly accountByFingerprint = new Map<string, InteractiveLoginAccountId>();
 
   constructor(private readonly options: {
-    start(accountId: BotProfileAccountId, method: LoginMethod): Promise<ProfileLoginChallenge>;
-    cancel(accountId: BotProfileAccountId, loginId: string): Promise<void>;
+    start(accountId: InteractiveLoginAccountId, method: LoginMethod): Promise<ProfileLoginChallenge>;
+    cancel(accountId: InteractiveLoginAccountId, loginId: string): Promise<void>;
     now?: () => number;
     fingerprintSalt: string;
-    onCompletion?: (accountId: BotProfileAccountId, identity: AccountIdentityDisplay) => void;
-    onFailure?: (accountId: BotProfileAccountId, error: LoginCoordinatorError) => void;
+    onCompletion?: (accountId: InteractiveLoginAccountId, identity: AccountIdentityDisplay) => void;
+    onFailure?: (accountId: InteractiveLoginAccountId, error: LoginCoordinatorError) => void;
   }) {}
 
-  async start(accountId: BotProfileAccountId, method: LoginMethod): Promise<ProfileLoginChallenge> {
+  async start(accountId: InteractiveLoginAccountId, method: LoginMethod): Promise<ProfileLoginChallenge> {
     await this.cancel(accountId);
     const startedAt = this.now();
     const response = await this.options.start(accountId, method);
@@ -58,14 +58,14 @@ export class LoginCoordinator {
     return profileChallenge(challenge);
   }
 
-  async cancel(accountId: BotProfileAccountId): Promise<void> {
+  async cancel(accountId: InteractiveLoginAccountId): Promise<void> {
     const challenge = this.pending.get(accountId);
     if (!challenge) return;
     this.pending.delete(accountId);
     await this.options.cancel(accountId, challenge.loginId);
   }
 
-  complete(accountId: BotProfileAccountId, metadata: Record<string, unknown>): AccountIdentityDisplay {
+  complete(accountId: InteractiveLoginAccountId, metadata: Record<string, unknown>): AccountIdentityDisplay {
     const challenge = this.pending.get(accountId);
     if (!challenge) throw new LoginCoordinatorError("LOGIN_EXPIRED");
     this.pending.delete(accountId);
@@ -75,8 +75,12 @@ export class LoginCoordinator {
   }
 
   /** Rebuilds the in-memory duplicate-identity guard after a process restart or reconnect. */
-  registerConnectedIdentity(accountId: BotProfileAccountId, metadata: Record<string, unknown>): AccountIdentityDisplay {
+  registerConnectedIdentity(accountId: InteractiveLoginAccountId, metadata: Record<string, unknown>): AccountIdentityDisplay {
+    if (typeof metadata.planType === "string" && metadata.planType.trim().toLowerCase() === "free") {
+      throw new LoginCoordinatorError("PAID_PLAN_REQUIRED");
+    }
     const identity = displayIdentity(metadata);
+    if (accountId === LOCAL_ACCOUNT_ID) return identity;
     const fingerprint = fingerprintIdentity(metadata, this.options.fingerprintSalt);
     const connectedAccount = this.accountByFingerprint.get(fingerprint);
     if (connectedAccount && connectedAccount !== accountId) throw new LoginCoordinatorError("IDENTITY_ALREADY_CONNECTED");
@@ -86,8 +90,8 @@ export class LoginCoordinator {
     return identity;
   }
 
-  expire(now = this.now()): BotProfileAccountId[] {
-    const expired: BotProfileAccountId[] = [];
+  expire(now = this.now()): InteractiveLoginAccountId[] {
+    const expired: InteractiveLoginAccountId[] = [];
     for (const [accountId, challenge] of this.pending) {
       if (challenge.expiresAt > now) continue;
       this.pending.delete(accountId);
@@ -96,7 +100,7 @@ export class LoginCoordinator {
     return expired;
   }
 
-  challengeState(accountId: BotProfileAccountId): PublicLoginChallenge | undefined {
+  challengeState(accountId: InteractiveLoginAccountId): PublicLoginChallenge | undefined {
     const challenge = this.pending.get(accountId);
     return challenge && {
       accountId: challenge.accountId,
@@ -106,12 +110,12 @@ export class LoginCoordinator {
     };
   }
 
-  connectedAccount(accountId: BotProfileAccountId): boolean {
+  connectedAccount(accountId: InteractiveLoginAccountId): boolean {
     return this.fingerprintByAccount.has(accountId);
   }
 
   /** Completion notifications carry no trusted identity data, so always re-read it. */
-  bindAppServer(accountId: BotProfileAccountId, client: LoginCompletionAppServer): () => void {
+  bindAppServer(accountId: InteractiveLoginAccountId, client: LoginCompletionAppServer): () => void {
     return client.onEvent((event) => {
       if (event.type !== "account" || (event.state !== "login_completed" && event.state !== "updated")) return;
       void client.readAccount().then((result) => {
@@ -129,7 +133,7 @@ export class LoginCoordinator {
     });
   }
 
-  disconnect(accountId: BotProfileAccountId): void {
+  disconnect(accountId: InteractiveLoginAccountId): void {
     const fingerprint = this.fingerprintByAccount.get(accountId);
     if (fingerprint) this.accountByFingerprint.delete(fingerprint);
     this.fingerprintByAccount.delete(accountId);

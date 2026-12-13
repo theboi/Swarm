@@ -1,5 +1,5 @@
 import {
-  isBotProfileAccountId,
+  supportsInteractiveLogin,
   isMacosBotId,
   LOCAL_ACCOUNT_ID,
   type AccountId,
@@ -415,12 +415,11 @@ export class AppServerClient {
     this.requireTransport();
     const response = object(value);
     const loginId = typeof response?.loginId === "string" ? response.loginId : undefined;
-    const verificationUrl = typeof response?.verificationUrl === "string"
-      ? response.verificationUrl
-      : typeof response?.url === "string" ? response.url : undefined;
+    const url = (method === "same_mac_browser" ? response?.authUrl : undefined) ?? response?.verificationUrl ?? response?.url;
+    const verificationUrl = typeof url === "string" ? url : undefined;
     const userCode = typeof response?.userCode === "string" ? response.userCode : undefined;
     if (!loginId || !isHttpsVerificationUrl(verificationUrl) || (method === "device_code" && !userCode)) throw new Error("DEVICE_AUTH_UNAVAILABLE");
-    const accountId = isBotProfileAccountId(this.account)
+    const accountId = supportsInteractiveLogin(this.account)
       ? this.account
       : isMacosBotId(this.account) ? `${this.account}/acc1` as BotProfileAccountId : undefined;
     if (!accountId) throw new Error("DEVICE_AUTH_UNAVAILABLE");

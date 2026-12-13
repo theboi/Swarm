@@ -1,6 +1,6 @@
 import { EdenButton } from "@/components/primitives/EdenButton/EdenButton";
 import { EdenCard } from "@/components/primitives/EdenCard";
-import { isBotProfileAccountId, type AccountSnapshot, type BotProfileAccountId, type GitSyncStatus, type RateLimitWindow, type TaskNode, type WorkerAssignmentRecord } from "../../../shared/contracts.js";
+import { isBotProfileAccountId, supportsInteractiveLogin, type AccountSnapshot, type BotProfileAccountId, type GitSyncStatus, type RateLimitWindow, type TaskNode, type WorkerAssignmentRecord } from "../../../shared/contracts.js";
 import { RateLimitBar } from "../RateLimitBar.js";
 import { remainingPercent } from "../../usage.js";
 
@@ -44,7 +44,7 @@ export function AccountCard({ account, assignments, tasks, headingLevel, onOpenT
     {actionRequired ? <><p role="alert">{authenticationError}</p>{account.terminalCommand ? <code>{account.terminalCommand}</code> : null}</> : null}
     <div className="account-card__actions">
       <EdenButton density="compact" appearance="secondary" isFloating={false} className="account-card__action" type="button" onClick={() => onOpenTerminal(account)}>Open terminal for {account.id}</EdenButton>
-      {actionRequired ? <EdenButton density="compact" appearance="secondary" isFloating={false} className="account-card__action" type="button" onClick={(event) => onReconnect(account, event.currentTarget)}>{profileAccount && account.authentication === "unauthenticated" ? `Login to ${account.id}` : `Reconnect ${account.id}`}</EdenButton> : null}
+      {actionRequired ? <EdenButton density="compact" appearance="secondary" isFloating={false} className="account-card__action" type="button" onClick={(event) => onReconnect(account, event.currentTarget)}>{supportsInteractiveLogin(account.id) && account.authentication === "unauthenticated" ? `Login to ${account.id}` : `Reconnect ${account.id}`}</EdenButton> : null}
       {profileAccount && !account.isPrimary ? <EdenButton density="compact" appearance="secondary" isFloating={false} className="account-card__action account-card__make-primary" type="button" disabled={primaryPending} onClick={() => onMakePrimary(profileAccount)}>{primaryPending ? "Making primary…" : `Make Primary for ${account.id}`}</EdenButton> : null}
     </div>
   </article></EdenCard>;

@@ -23,8 +23,14 @@ export interface CodexAccountSlot {
   workspaceRoot: string;
 }
 
+export type InteractiveLoginAccountId = typeof LOCAL_ACCOUNT_ID | BotProfileAccountId;
+
+export function supportsInteractiveLogin(accountId: AccountId): accountId is InteractiveLoginAccountId {
+  return accountId === LOCAL_ACCOUNT_ID || isBotProfileAccountId(accountId);
+}
+
 export interface ProfileLoginChallenge {
-  accountId: BotProfileAccountId;
+  accountId: InteractiveLoginAccountId;
   loginId: string;
   method: "device_code" | "same_mac_browser";
   verificationUrl: string;

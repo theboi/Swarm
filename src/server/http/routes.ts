@@ -4,7 +4,7 @@ import { QueuedTasks } from "../tasks/queuedTasks.js";
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 
-import { isBotProfileAccountId, isMacosBotId, type AccountId, type AccountSnapshot, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type ChatModelOption, type CoordinatorSnapshot, type DispatchOrigin, type HealthSnapshot, type MacosBotId, type ManifestPass, type PendingApproval, type ProfileLoginChallenge, type TranscriptItem } from "../../shared/contracts.js";
+import { isBotProfileAccountId, isMacosBotId, supportsInteractiveLogin, type InteractiveLoginAccountId, type AccountId, type AccountSnapshot, type AutoPilotState, type BotProfileAccountId, type ChatExecutionSettings, type ChatModelOption, type CoordinatorSnapshot, type DispatchOrigin, type HealthSnapshot, type MacosBotId, type ManifestPass, type PendingApproval, type ProfileLoginChallenge, type TranscriptItem } from "../../shared/contracts.js";
 import { verifyPassword } from "../auth/password.js";
 import { LoginThrottle, resolveLoginSource, SessionStore } from "../auth/sessionStore.js";
 import { type createTotpVerifier } from "../auth/totp.js";
@@ -25,8 +25,8 @@ export interface CoordinatorRouteServices {
   resolveAccountId(value: string): AccountId | undefined;
   makePrimary(accountId: BotProfileAccountId): Promise<AccountSnapshot[]>;
   addAccount(bot: MacosBotId): Promise<AccountSnapshot>;
-  startAccountLogin(accountId: BotProfileAccountId, method: "device_code" | "same_mac_browser"): Promise<ProfileLoginChallenge>;
-  cancelAccountLogin(accountId: BotProfileAccountId): Promise<void>;
+  startAccountLogin(accountId: InteractiveLoginAccountId, method: "device_code" | "same_mac_browser"): Promise<ProfileLoginChallenge>;
+  cancelAccountLogin(accountId: InteractiveLoginAccountId): Promise<void>;
   connectAccount(accountId: AccountId): Promise<unknown>;
   disconnectAccount(accountId: AccountId): Promise<void>;
   openTerminal(accountId: AccountId): Promise<void>;
@@ -220,7 +220,7 @@ export function createApiRouter(services: CoordinatorRouteServices) {
   router.post("/accounts/:account/login", ...securedMutation, asyncRoute(async (request, response) => {
     const id = account(request.params.account);
     const method = record(request.body).method;
-    if (!id || !isBotProfileAccountId(id) || (method !== "device_code" && method !== "same_mac_browser")) {
+    if (!id || !supportsInteractiveLogin(id) || (method !== "device_code" && method !== "same_mac_browser")) {
       apiError(response, 400, "INVALID_REQUEST", "A known profile account and supported login method are required");
       return;
     }
@@ -232,7 +232,7 @@ export function createApiRouter(services: CoordinatorRouteServices) {
   }));
   router.post("/accounts/:account/login/cancel", ...securedMutation, asyncRoute(async (request, response) => {
     const id = account(request.params.account);
-    if (!id || !isBotProfileAccountId(id)) { apiError(response, 400, "INVALID_REQUEST", "Unknown profile account"); return; }
+    if (!id || !supportsInteractiveLogin(id)) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; }
     await services.cancelAccountLogin(id);
     sendData(response, {});
   }));

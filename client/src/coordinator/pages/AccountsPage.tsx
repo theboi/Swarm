@@ -4,13 +4,13 @@ import { EdenButton } from "@/components/primitives/EdenButton/EdenButton";
 import { EdenIcon } from "@/components/primitives/EdenIcon/EdenIcon";
 import { useEffect, useRef, useState } from "react";
 
-import { isBotProfileAccountId, type AccountSnapshot, type BotProfileAccountId, type CoordinatorSnapshot, type MacosBotId } from "../../shared/contracts.js";
+import { isBotProfileAccountId, supportsInteractiveLogin, type InteractiveLoginAccountId, type AccountSnapshot, type BotProfileAccountId, type CoordinatorSnapshot, type MacosBotId } from "../../shared/contracts.js";
 import type { CoordinatorApi, ProfileLoginResponse } from "../api.js";
 import { ProfileLoginDialog } from "../components/ProfileLoginDialog.js";
 import { Toast } from "../components/Toast.js";
 
 type AccountsApi = Pick<CoordinatorApi, "addAccount" | "cancelAccountLogin" | "connectAccount" | "makePrimary" | "openTerminal" | "refreshAllRateLimits" | "startAccountLogin">;
-type LoginDialogState = { accountId: BotProfileAccountId; challenge: ProfileLoginResponse };
+type LoginDialogState = { accountId: InteractiveLoginAccountId; challenge: ProfileLoginResponse };
 
 function profileError(code: string | undefined, fallback: string): string {
   if (code === "DESKTOP_APP_RUNNING") return "Close ChatGPT or Codex Desktop for this bot, then try again.";
@@ -35,6 +35,12 @@ export function AccountsPage({ snapshot, api, onRefresh, onRefreshUsage, onBack 
   const [loginPending, setLoginPending] = useState(false);
   const loginTrigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => setAccounts(snapshot.accounts), [snapshot.accounts]);
+  useEffect(() => {
+    if (!login || !snapshot.accounts.some((account) => account.id === login.accountId && account.authentication === "authenticated")) return;
+    setLogin(null);
+    setLoginPending(false);
+    setMessage(`${login.accountId} signed in.`);
+  }, [login, snapshot.accounts]);
 
   const mergeAccounts = (next: AccountSnapshot[]) => setAccounts((current) => {
     const byId = new Map(next.map((account) => [account.id, account]));
@@ -51,7 +57,7 @@ export function AccountsPage({ snapshot, api, onRefresh, onRefreshUsage, onBack 
   const reconnect = async (account: AccountSnapshot, trigger: HTMLButtonElement) => {
     setError(null);
     loginTrigger.current = trigger;
-    if (account.authentication === "unauthenticated" && isBotProfileAccountId(account.id)) {
+    if (account.authentication === "unauthenticated" && supportsInteractiveLogin(account.id)) {
       try {
         const started = await api.startAccountLogin(account.id, "device_code");
         if ("error" in started && started.error) { setError(profileError(started.error.code, started.error.message)); return; }

@@ -4,7 +4,7 @@ import { useEdenModal } from "@/components/overlay/EdenOverlayProvider/useEdenMo
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { BotProfileAccountId } from "../../shared/contracts";
+import type { InteractiveLoginAccountId } from "../../shared/contracts";
 import { ProfileLoginDialog } from "./ProfileLoginDialog";
 
 function ProfileLoginPreview(props: React.ComponentProps<typeof ProfileLoginDialog>) {
@@ -43,7 +43,7 @@ describe("ProfileLoginDialog", () => {
 
   it("disables expired codes and supports browser sign-in and retry", async () => {
     const user = userEvent.setup();
-    const start = vi.fn(async (_accountId: BotProfileAccountId, method: "device_code" | "same_mac_browser") => ({ data: { accountId: "bot1/acc2" as const, method, verificationUrl: "https://auth.example.test/browser", expiresAt: Date.now() + 60_000 } }));
+    const start = vi.fn(async (_accountId: InteractiveLoginAccountId, method: "device_code" | "same_mac_browser") => ({ data: { accountId: "bot1/acc2" as const, method, verificationUrl: "https://auth.example.test/browser", expiresAt: Date.now() + 60_000 } }));
     render(<ProfileLoginPreview accountId="bot1/acc2" challenge={{ accountId: "bot1/acc2", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "EXPIRED", expiresAt: Date.now() - 1 }} onStart={start} onCancel={vi.fn(async () => ({ data: {} }))} onClose={() => undefined} onPendingChange={() => undefined} />);
 
     expect(screen.getByRole("button", { name: "Copy code" })).toBeDisabled();

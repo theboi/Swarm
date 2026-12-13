@@ -4,6 +4,7 @@ import type {
   AccountSnapshot,
   AutoPilotState,
   BotProfileAccountId,
+  InteractiveLoginAccountId,
   ChatExecutionSettings,
   ChatModelOption,
   CoordinatorSnapshot,
@@ -27,7 +28,7 @@ export interface LaunchPreview {
 }
 export interface MarkdownDocument { filename: string; content: string; imageMimeType?: string; }
 export interface ProfileLoginResponse {
-  accountId: BotProfileAccountId;
+  accountId: InteractiveLoginAccountId;
   method: "device_code" | "same_mac_browser";
   verificationUrl: string;
   userCode?: string;
@@ -48,8 +49,8 @@ export interface CoordinatorApi {
   setLimitResumeEnabled(accountId: string, threadId: string, enabled: boolean): Promise<ApiResult<{ enabled: boolean }>>;
   makePrimary(accountId: BotProfileAccountId): Promise<ApiResult<AccountSnapshot[]>>;
   addAccount(bot: MacosBotId): Promise<ApiResult<AccountSnapshot>>;
-  startAccountLogin(accountId: BotProfileAccountId, method: ProfileLoginResponse["method"]): Promise<ApiResult<ProfileLoginResponse>>;
-  cancelAccountLogin(accountId: BotProfileAccountId): Promise<ApiResult<unknown>>;
+  startAccountLogin(accountId: InteractiveLoginAccountId, method: ProfileLoginResponse["method"]): Promise<ApiResult<ProfileLoginResponse>>;
+  cancelAccountLogin(accountId: InteractiveLoginAccountId): Promise<ApiResult<unknown>>;
   startLogin(input: { email: string; password: string }): Promise<ApiResult<LoginChallenge>>;
   completeLogin(input: { challengeId: string; code: string }): Promise<ApiResult<SessionState>>;
   previewLaunch(taskId: string, accountId?: string, pass?: "planning" | "execution"): Promise<ApiResult<LaunchPreview>>;

@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { renderWithOverlays as render } from "../test/renderWithOverlays";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +48,34 @@ describe("AccountsPage", () => {
     expect(await screen.findByRole("dialog", { name: "Sign in to bot1/acc2" })).toHaveTextContent("ABCD-EFGH");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Login to bot1/acc2" })).toBeVisible();
+  });
+
+  it("signs the local account in through the verification page and closes after it connects", async () => {
+    const user = userEvent.setup();
+    const account = { id: "claudiothe" as const, connection: "action_required" as const, authentication: "unauthenticated" as const, rateLimits: [], activeTurns: 0, lastAssignedAt: null };
+    const api = {
+      openTerminal: vi.fn(async () => ({ data: {} })),
+      connectAccount: vi.fn(async () => ({ data: {} })),
+      refreshAllRateLimits: vi.fn(async () => ({ data: {} })),
+      makePrimary: vi.fn(async () => ({ data: [] })),
+      addAccount: vi.fn(async () => ({ data: account })),
+      startAccountLogin: vi.fn(async () => ({ data: { accountId: account.id, method: "device_code" as const, verificationUrl: "https://auth.example.test/device", userCode: "ABCD-EFGH", expiresAt: Date.now() + 60_000 } })),
+      cancelAccountLogin: vi.fn(async () => ({ data: {} })),
+    };
+    const props = { api, onRefresh: async () => undefined, onBack: () => undefined };
+    const { rerender } = render(<AccountsPage {...props} snapshot={{ ...dashboardSnapshot, accounts: [account] }} />);
+
+    await user.click(screen.getByRole("button", { name: "Login to claudiothe" }));
+
+    expect(api.startAccountLogin).toHaveBeenCalledWith("claudiothe", "device_code");
+    expect(await screen.findByRole("dialog", { name: "Sign in to claudiothe" })).toHaveTextContent("ABCD-EFGH");
+    expect(screen.getByRole("link", { name: "Open verification page" })).toHaveAttribute("href", "https://auth.example.test/device");
+    expect(api.openTerminal).not.toHaveBeenCalled();
+
+    rerender(<AccountsPage {...props} snapshot={{ ...dashboardSnapshot, accounts: [{ ...account, connection: "connected", authentication: "authenticated" }] }} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText("claudiothe signed in.")).toBeVisible();
+    expect(api.cancelAccountLogin).not.toHaveBeenCalled();
   });
 
   it("keeps sign-in and reconnect actions with the detailed account grid", async () => {
