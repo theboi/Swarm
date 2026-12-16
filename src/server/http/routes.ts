@@ -26,6 +26,7 @@ export interface CoordinatorRouteServices {
   makePrimary(accountId: BotProfileAccountId): Promise<AccountSnapshot[]>;
   addAccount(bot: MacosBotId): Promise<AccountSnapshot>;
   startAccountLogin(accountId: InteractiveLoginAccountId, method: "device_code" | "same_mac_browser"): Promise<ProfileLoginChallenge>;
+  logoutAccount(accountId: InteractiveLoginAccountId): Promise<void>;
   cancelAccountLogin(accountId: InteractiveLoginAccountId): Promise<void>;
   connectAccount(accountId: AccountId): Promise<unknown>;
   disconnectAccount(accountId: AccountId): Promise<void>;
@@ -234,6 +235,12 @@ export function createApiRouter(services: CoordinatorRouteServices) {
     const id = account(request.params.account);
     if (!id || !supportsInteractiveLogin(id)) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; }
     await services.cancelAccountLogin(id);
+    sendData(response, {});
+  }));
+  router.post("/accounts/:account/logout", ...securedMutation, asyncRoute(async (request, response) => {
+    const id = account(request.params.account);
+    if (!id || !supportsInteractiveLogin(id)) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; }
+    await services.logoutAccount(id);
     sendData(response, {});
   }));
   router.post("/accounts/:account/connect", ...securedMutation, asyncRoute(async (request, response) => { const id = account(request.params.account); if (!id) { apiError(response, 400, "INVALID_REQUEST", "Unknown account"); return; } sendData(response, await services.connectAccount(id)); }));

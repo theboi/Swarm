@@ -12,6 +12,7 @@ interface CoordinatorStoreValue {
   refreshUsage: () => Promise<void>;
   transcriptRevisions: ReadonlyMap<string, number>;
   activeTurnKeys: ReadonlySet<string>;
+  replyTurnIds: ReadonlyMap<string, string>;
   activeTurnIds: ReadonlyMap<string, string>;
   limitExhaustedTurnKeys: ReadonlySet<string>;
   unreadTurnKeys: ReadonlySet<string>;
@@ -97,6 +98,7 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
   const [activeTurnIds, setActiveTurnIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const activeTurnIdsRef = useRef<ReadonlyMap<string, string>>(activeTurnIds);
   const settledTurns = useRef(new Set<string>());
+  const [replyTurnIds, setReplyTurnIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const isTurnSettled = useCallback((accountId: string, threadId: string, turnId: string) => settledTurns.current.has(`${accountId}\u0000${threadId}\u0000${turnId}`), []);
   activeTurnIdsRef.current = activeTurnIds;
   const [limitExhaustedTurnKeys, setLimitExhaustedTurnKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -200,7 +202,7 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
         if (outcome.kind === "event") {
           sequence.current = outcome.sequence ?? sequence.current;
           const message = payload as { type?: unknown; payload?: unknown };
-          const eventPayload = message.payload && typeof message.payload === "object" && !Array.isArray(message.payload) ? message.payload as { accountId?: unknown; threadId?: unknown; turnId?: unknown; state?: unknown; historical?: unknown } : undefined;
+          const eventPayload = message.payload && typeof message.payload === "object" && !Array.isArray(message.payload) ? message.payload as { accountId?: unknown; threadId?: unknown; turnId?: unknown; state?: unknown; historical?: unknown; hasReply?: unknown } : undefined;
           const accountId = typeof eventPayload?.accountId === "string" ? eventPayload.accountId : undefined;
           const threadId = typeof eventPayload?.threadId === "string" ? eventPayload.threadId : undefined;
           if (message.type === "transcript" && accountId && threadId) {
@@ -219,6 +221,12 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
               return update.unread;
             });
             if (eventPayload?.state === "started") {
+              setReplyTurnIds((current) => {
+                if (!current.has(key)) return current;
+                const next = new Map(current);
+                next.delete(key);
+                return next;
+              });
               setActiveTurnKeys((current) => current.has(key) ? current : new Set([...current, key]));
               setLimitExhaustedTurnKeys((current) => {
                 if (!current.has(key)) return current;
@@ -242,6 +250,9 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
                 if (settledTurns.current.size > 1000) settledTurns.current.delete(settledTurns.current.values().next().value!);
               }
               if (!shouldClearActiveTurn(activeTurnIdsRef.current.get(key), eventTurnId, eventPayload?.historical === true)) return;
+              if (eventPayload?.state === "completed" && eventPayload.hasReply === true && eventTurnId && eventPayload.historical !== true) {
+                setReplyTurnIds((current) => new Map(current).set(key, eventTurnId));
+              }
               setActiveTurnKeys((current) => {
                 if (!current.has(key)) return current;
                 const next = new Set(current);
@@ -268,7 +279,7 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
     return () => { disposed = true; if (retry !== undefined) window.clearTimeout(retry); socket?.close(); if (transcriptTimer !== undefined) window.clearTimeout(transcriptTimer); if (refreshTimer !== undefined) window.clearTimeout(refreshTimer); };
   }, [refresh]);
 
-  const value = useMemo(() => ({ isTurnSettled, api, snapshot, error, refresh, refreshUsage, transcriptRevisions, activeTurnKeys, activeTurnIds, limitExhaustedTurnKeys, unreadTurnKeys, attentionTurnKeys, markTurnActive, markThreadRead }), [isTurnSettled, activeTurnIds, activeTurnKeys, api, attentionTurnKeys, error, limitExhaustedTurnKeys, markThreadRead, markTurnActive, refresh, refreshUsage, snapshot, transcriptRevisions, unreadTurnKeys]);
+  const value = useMemo(() => ({ isTurnSettled, replyTurnIds, api, snapshot, error, refresh, refreshUsage, transcriptRevisions, activeTurnKeys, activeTurnIds, limitExhaustedTurnKeys, unreadTurnKeys, attentionTurnKeys, markTurnActive, markThreadRead }), [isTurnSettled, replyTurnIds, activeTurnIds, activeTurnKeys, api, attentionTurnKeys, error, limitExhaustedTurnKeys, markThreadRead, markTurnActive, refresh, refreshUsage, snapshot, transcriptRevisions, unreadTurnKeys]);
   return <CoordinatorStore.Provider value={value}>{children}</CoordinatorStore.Provider>;
 }
 

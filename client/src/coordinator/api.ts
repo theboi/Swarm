@@ -50,6 +50,7 @@ export interface CoordinatorApi {
   makePrimary(accountId: BotProfileAccountId): Promise<ApiResult<AccountSnapshot[]>>;
   addAccount(bot: MacosBotId): Promise<ApiResult<AccountSnapshot>>;
   startAccountLogin(accountId: InteractiveLoginAccountId, method: ProfileLoginResponse["method"]): Promise<ApiResult<ProfileLoginResponse>>;
+  logoutAccount(accountId: InteractiveLoginAccountId): Promise<ApiResult<unknown>>;
   cancelAccountLogin(accountId: InteractiveLoginAccountId): Promise<ApiResult<unknown>>;
   startLogin(input: { email: string; password: string }): Promise<ApiResult<LoginChallenge>>;
   completeLogin(input: { challengeId: string; code: string }): Promise<ApiResult<SessionState>>;
@@ -149,6 +150,7 @@ export function createHttpCoordinatorApi(): CoordinatorApi {
     makePrimary: (accountId) => request<AccountSnapshot[]>(`/accounts/${encodeURIComponent(accountId)}/primary`, { method: "POST" }),
     addAccount: (bot) => request<AccountSnapshot>(`/bots/${encodeURIComponent(bot)}/accounts`, { method: "POST" }),
     startAccountLogin: (accountId, method) => request<ProfileLoginResponse>(`/accounts/${encodeURIComponent(accountId)}/login`, { method: "POST", body: JSON.stringify({ method }) }),
+    logoutAccount: (accountId) => request<unknown>(`/accounts/${encodeURIComponent(accountId)}/logout`, { method: "POST" }),
     cancelAccountLogin: (accountId) => request<unknown>(`/accounts/${encodeURIComponent(accountId)}/login/cancel`, { method: "POST" }),
     startLogin: (input) => request<LoginChallenge>("/auth/challenge", { method: "POST", body: JSON.stringify(input) }),
     completeLogin: (input) => request<SessionState>("/auth/complete", { method: "POST", body: JSON.stringify(input) }),

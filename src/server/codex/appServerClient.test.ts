@@ -601,6 +601,28 @@ describe("AppServerClient", () => {
     await client.close();
   });
 
+  it("marks completed replies even for a chat with no transcript subscriber", async () => {
+    const client = await readyClient();
+    const events: unknown[] = [];
+    client.onEvent((event) => events.push(event));
+    const threadId = "untracked-chat";
+    for (const [turnId, phase, error] of [
+      ["reply", "final_answer", undefined],
+      ["commentary", "commentary", undefined],
+      ["limit", "final_answer", { codexErrorInfo: "usageLimitExceeded" }],
+    ] as const) {
+      server!.send({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", phase, text: "A message" } } });
+      server!.send({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error } } });
+    }
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    expect(events).toEqual([
+      { type: "turn", accountId: account, threadId, turnId: "reply", state: "completed", hasReply: true },
+      { type: "turn", accountId: account, threadId, turnId: "commentary", state: "completed" },
+      { type: "turn", accountId: account, threadId, turnId: "limit", state: "limit_exhausted" },
+    ]);
+    await client.close();
+  });
+
   it("uses the nested v2 turn record for activity and marks an exhausted session", async () => {
     const client = await readyClient();
     const events: unknown[] = [];

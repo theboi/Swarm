@@ -38,6 +38,7 @@ async function fixture(queuePath?: string) {
     startAccountLogin: vi.fn(async (accountId: ProfileLoginChallenge["accountId"]): Promise<ProfileLoginChallenge> => ({ accountId, loginId: "private-login-id", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1000 })),
     cancelAccountLogin: vi.fn(async () => undefined),
     connectAccount: vi.fn(async () => ({ id: "bot1" })),
+    logoutAccount: vi.fn(async () => undefined),
     disconnectAccount: vi.fn(async () => undefined),
     openTerminal,
     refreshRateLimits: vi.fn(async () => []),
@@ -222,6 +223,8 @@ describe("coordinator HTTP routes", () => {
     expect(localLogin.body.data).toEqual({ accountId: "claudiothe", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1000 });
     await agent.post("/api/v1/accounts/claudiothe/login/cancel").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({}).expect(200);
     expect(services.cancelAccountLogin).toHaveBeenCalledWith("claudiothe");
+    await agent.post("/api/v1/accounts/claudiothe/logout").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({}).expect(200, { data: {} });
+    expect(services.logoutAccount).toHaveBeenCalledWith("claudiothe");
     await agent.post("/api/v1/accounts/bot1%2Facc2/login").set("host", "swarm.example.test").set("origin", "https://swarm.example.test").send({ method: "same_mac_browser" }).expect(403, { error: { code: "AUTH_INVALID", message: "Browser login must be started from the local Swarm dashboard" } });
     expect(services.startAccountLogin).not.toHaveBeenCalledWith("bot1/acc2", "same_mac_browser");
   });

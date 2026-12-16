@@ -42,34 +42,57 @@ afterEach(() => {
 const idle = { ...chatSnapshot, pendingApprovals: [] };
 const settings = { permissionMode: "ask_for_approval" as const };
 
-it("retains messages with an actionable error when secure browser delivery APIs are unavailable", async () => {
-  vi.stubGlobal("navigator", {});
-  vi.stubGlobal("crypto", {
-    getRandomValues: (words: Uint32Array) => words.fill(42),
-  });
-  const startTurn = vi.fn();
-  const view = renderHook(() => {
+const key = "bot3\u0000thread-1";
+const replies = (id?: string) => new Map(id ? [[key, id]] : []);
+
+it.each([true, false])("delivers one FIFO message per reply with Web Locks available=%s", async (hasLocks) => {
+  if (!hasLocks) vi.stubGlobal("navigator", {});
+  const startTurn = vi.fn<CoordinatorApi["startTurn"]>(async () => ({ data: { turn: { id: "queued-turn" } } }));
+  const markTurnActive = vi.fn();
+  const refresh = async () => {};
+  type DeliveryEvent = { reply?: string; limited?: boolean; active?: boolean };
+  const view = renderHook<ReturnType<typeof useMessageQueue>, DeliveryEvent>(({ reply, limited, active }) => {
     useMessageQueueDelivery({
       snapshot: idle,
-      activeTurnKeys: new Set(),
-      limitExhaustedTurnKeys: new Set(),
+      activeTurnKeys: new Set(active ? [key] : []),
+      limitExhaustedTurnKeys: new Set(limited ? [key] : []),
+      replyTurnIds: replies(reply),
       api: { startTurn },
-      markTurnActive: vi.fn(),
-      refresh: async () => {},
+      markTurnActive,
+      refresh,
     });
     return useMessageQueue();
-  });
+  }, { initialProps: { active: true } });
+  let first = "";
   act(() => {
-    enqueueMessage("bot3", "thread-1", "Keep this message", settings);
+    first = enqueueMessage("bot3", "thread-1", "First", settings);
+    enqueueMessage("bot3", "thread-1", "Second", settings);
   });
-  await waitFor(() =>
-    expect(view.result.current[0]).toMatchObject({
-      text: "Keep this message",
-      state: "failed",
-      error: expect.stringContaining("HTTPS"),
-    }),
-  );
+  view.rerender({ active: false });
   expect(startTurn).not.toHaveBeenCalled();
+  view.rerender({ limited: true, reply: "limited" });
+  expect(startTurn).not.toHaveBeenCalled();
+  view.rerender({ active: true });
+  view.rerender({ reply: "resume-reply" });
+  await waitFor(() => expect(view.result.current).toHaveLength(1));
+  expect(startTurn).toHaveBeenCalledExactlyOnceWith("bot3", "thread-1", "First", settings, first);
+  view.rerender({ reply: "resume-reply" });
+  view.rerender({});
+  expect(startTurn).toHaveBeenCalledTimes(1);
+  view.rerender({ reply: "queued-turn" });
+  await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(2));
+  expect(startTurn.mock.calls[1][2]).toBe("Second");
+});
+
+it("restores saved entries that the previous browser lock requirement blocked", () => {
+  const id = enqueueMessage("bot3", "thread-1", "Saved follow-up", settings);
+  const storageKey = "swarm.chat.queue.v1";
+  localStorage.setItem(storageKey, JSON.stringify([{
+    id, accountId: "bot3", threadId: "thread-1", text: "Saved follow-up", settings,
+    state: "failed", error: "Automatic queue delivery requires HTTPS or localhost and a browser with Web Locks.",
+  }]));
+  const { result } = renderHook(useMessageQueue);
+  expect(result.current[0]).toMatchObject({ id, state: "queued", error: undefined });
 });
 
 it("persists exact messages/settings independently of chat selection and supports removal", () => {
@@ -92,47 +115,6 @@ it("persists exact messages/settings independently of chat selection and support
   expect(second.result.current).toHaveLength(0);
 });
 
-it("delivers FIFO one turn at a time and never duplicates an in-flight request", async () => {
-  const startTurn = vi.fn<CoordinatorApi["startTurn"]>(async () => ({
-    data: { turn: { id: "next-turn" } },
-  }));
-  const markTurnActive = vi.fn();
-  const refresh = vi.fn(async () => {});
-  const { rerender } = renderHook(
-    ({ active }) =>
-      useMessageQueueDelivery({
-        snapshot: idle,
-        activeTurnKeys: active,
-        limitExhaustedTurnKeys: new Set(),
-        api: { startTurn },
-        markTurnActive,
-        refresh,
-      }),
-    { initialProps: { active: new Set(["bot3\u0000thread-1"]) } },
-  );
-  let first = "";
-  act(() => {
-    first = enqueueMessage("bot3", "thread-1", "First", settings);
-    enqueueMessage("bot3", "thread-1", "Second", settings);
-  });
-  expect(startTurn).not.toHaveBeenCalled();
-  rerender({ active: new Set() });
-  await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(1));
-  expect(startTurn).toHaveBeenLastCalledWith(
-    "bot3",
-    "thread-1",
-    "First",
-    settings,
-    first,
-  );
-  rerender({ active: new Set() });
-  expect(startTurn).toHaveBeenCalledTimes(1);
-  rerender({ active: new Set(["bot3\u0000thread-1"]) });
-  rerender({ active: new Set() });
-  await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(2));
-  expect(startTurn.mock.calls[1][2]).toBe("Second");
-});
-
 it("retains a failed head without retry loops or sending later messages", async () => {
   const startTurn = vi
     .fn()
@@ -140,22 +122,24 @@ it("retains a failed head without retry loops or sending later messages", async 
       error: { code: "OFFLINE", message: "Disconnected" },
     })
     .mockResolvedValue({ data: {} });
-  const view = renderHook(() => {
+  const view = renderHook(({ reply }: { reply?: string }) => {
     useMessageQueueDelivery({
       snapshot: idle,
       activeTurnKeys: new Set(),
       limitExhaustedTurnKeys: new Set(),
+      replyTurnIds: replies(reply),
       api: { startTurn },
       markTurnActive: () => {},
       refresh: async () => {},
     });
     return useMessageQueue();
-  });
+  }, { initialProps: {} });
   let id = "";
   act(() => {
     id = enqueueMessage("bot3", "thread-1", "First", settings);
     enqueueMessage("bot3", "thread-1", "Second", settings);
   });
+  view.rerender({ reply: "first-reply" });
   await waitFor(() =>
     expect(view.result.current[0].error).toBe("Disconnected"),
   );
@@ -173,27 +157,29 @@ it("keeps a sending head locked through rerenders and retains later messages unt
         accept = resolve;
       }),
   );
-  const view = renderHook(() => {
+  const view = renderHook(({ reply }: { reply?: string }) => {
     useMessageQueueDelivery({
       snapshot: idle,
       activeTurnKeys: new Set(),
       limitExhaustedTurnKeys: new Set(),
+      replyTurnIds: replies(reply),
       api: { startTurn },
       markTurnActive: () => {},
       refresh: async () => {},
     });
     return useMessageQueue();
-  });
+  }, { initialProps: {} });
   let id = "";
   act(() => {
     id = enqueueMessage("bot3", "thread-1", "First", settings);
   });
+  view.rerender({ reply: "first-reply" });
   await waitFor(() => expect(view.result.current[0].state).toBe("sending"));
   act(() => {
     removeMessage(id);
     enqueueMessage("bot3", "thread-1", "Second", settings);
   });
-  view.rerender();
+  view.rerender({ reply: "first-reply" });
   expect(view.result.current.map((entry) => entry.text)).toEqual([
     "First",
     "Second",
@@ -206,68 +192,34 @@ it("keeps a sending head locked through rerenders and retains later messages unt
   expect(startTurn).toHaveBeenCalledTimes(1);
 });
 
-it("does not resurrect work when a terminal event arrives before the start acknowledgment", async () => {
+it("does not mark an acknowledged turn active after its reply has already arrived", async () => {
   let accept!: (result: { data: unknown }) => void;
-  const startTurn = vi
-    .fn<CoordinatorApi["startTurn"]>()
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          accept = resolve;
-        }),
-    )
-    .mockResolvedValue({ data: { turn: { id: "second" } } });
+  const startTurn = vi.fn<CoordinatorApi["startTurn"]>()
+    .mockImplementationOnce(() => new Promise((resolve) => { accept = resolve; }))
+    .mockResolvedValue({ data: {} });
   const markTurnActive = vi.fn();
-  const view = renderHook(() =>
-    useMessageQueueDelivery({
-      snapshot: idle,
-      activeTurnKeys: new Set(),
-      limitExhaustedTurnKeys: new Set(),
-      api: { startTurn },
-      markTurnActive,
-      refresh: async () => {},
-      isTurnSettled: (_account, _thread, turn) => turn === "fast",
-    }),
-  );
   act(() => {
     enqueueMessage("bot3", "thread-1", "First", settings);
     enqueueMessage("bot3", "thread-1", "Second", settings);
   });
+  const view = renderHook(({ reply }) => useMessageQueueDelivery({
+    snapshot: idle,
+    activeTurnKeys: new Set(),
+    limitExhaustedTurnKeys: new Set(),
+    replyTurnIds: replies(reply),
+    api: { startTurn },
+    markTurnActive,
+    refresh: async () => {},
+    isTurnSettled: (_account, _thread, turn) => turn === "fast",
+  }), { initialProps: { reply: "first" } });
   await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(1));
-  await act(async () => {
-    accept({ data: { turn: { id: "fast" } } });
-  });
+  view.rerender({ reply: "fast" });
+  await act(async () => { accept({ data: { turn: { id: "fast" } } }); });
   await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(2));
-  expect(markTurnActive).not.toHaveBeenCalledWith("bot3", "thread-1", "fast");
-  view.unmount();
+  expect(markTurnActive).not.toHaveBeenCalled();
 });
 
-it("releases the next message when completion skips an active render", async () => {
-  let settled = false;
-  const startTurn = vi.fn(async () => ({ data: { turn: { id: "fast" } } }));
-  const view = renderHook(() =>
-    useMessageQueueDelivery({
-      snapshot: idle,
-      activeTurnKeys: new Set(),
-      limitExhaustedTurnKeys: new Set(),
-      api: { startTurn },
-      markTurnActive: vi.fn(),
-      refresh: async () => {},
-      isTurnSettled: () => settled,
-    }),
-  );
-  act(() => {
-    enqueueMessage("bot3", "thread-1", "First", settings);
-    enqueueMessage("bot3", "thread-1", "Second", settings);
-  });
-  await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(1));
-  await act(async () => {});
-  settled = true;
-  view.rerender();
-  await waitFor(() => expect(startTurn).toHaveBeenCalledTimes(2));
-});
-
-it.each(["approval", "limit", "sign-in", "missing", "active snapshot"])(
+it.each(["approval", "limit", "sign-in", "active snapshot"])(
   "does not submit when blocked by %s",
   async (blocker) => {
     const startTurn = vi.fn(async () => ({ data: {} }));
@@ -282,9 +234,7 @@ it.each(["approval", "limit", "sign-in", "missing", "active snapshot"])(
                 authentication: "unauthenticated" as const,
               })),
             }
-          : blocker === "missing"
-            ? { ...idle, threads: [] }
-            : blocker === "active snapshot"
+          : blocker === "active snapshot"
               ? {
                   ...idle,
                   threads: idle.threads.map((t) => ({
@@ -293,8 +243,10 @@ it.each(["approval", "limit", "sign-in", "missing", "active snapshot"])(
                   })),
                 }
               : idle;
+    enqueueMessage("bot3", "thread-1", "Wait", settings);
     const view = renderHook(() => {
       useMessageQueueDelivery({
+        replyTurnIds: replies("completed"),
         snapshot,
         activeTurnKeys: new Set(),
         limitExhaustedTurnKeys: new Set(
@@ -305,9 +257,6 @@ it.each(["approval", "limit", "sign-in", "missing", "active snapshot"])(
         refresh: async () => {},
       });
       return useMessageQueue();
-    });
-    act(() => {
-      enqueueMessage("bot3", "thread-1", "Wait", settings);
     });
     await act(async () => {});
     expect(view.result.current).toHaveLength(1);

@@ -58,3 +58,33 @@ it("batches event bursts by chat and invalidates the final transcript on complet
   });
   expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([["bot3\u0000thread-1", 2], ["bot3\u0000thread-2", 1]]);
 });
+
+
+it("uses live successful replies to release the queue after a usage-limit resume", async () => {
+  let socket: FakeSocket;
+  class FakeSocket {
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; }
+    close() {}
+    send() {}
+  }
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const api = { getSnapshot: async () => snapshot, refreshAllRateLimits: async () => ({ data: {} }) } as unknown as CoordinatorApi;
+  function Probe() {
+    const { replyTurnIds, limitExhaustedTurnKeys } = useCoordinatorStore();
+    return <output>{JSON.stringify({ replies: [...replyTurnIds.values()], waiting: limitExhaustedTurnKeys.size })}</output>;
+  }
+  render(<CoordinatorStoreProvider api={api}><Probe /></CoordinatorStoreProvider>);
+  let sequence = 0;
+  const event = async (turnId: string, state: string, attributes = {}) => {
+    await act(async () => socket!.onmessage?.({ data: JSON.stringify({
+      sequence: ++sequence, type: "turn", payload: { accountId: "bot3", threadId: "thread-1", turnId, state, ...attributes },
+    }) }));
+    return JSON.parse(screen.getByRole("status").textContent!);
+  };
+  expect(await event("old", "completed", { historical: true, hasReply: true })).toEqual({ replies: [], waiting: 0 });
+  expect(await event("empty", "completed")).toEqual({ replies: [], waiting: 0 });
+  expect(await event("limited", "limit_exhausted", { hasReply: true })).toEqual({ replies: [], waiting: 1 });
+  expect(await event("resume", "started")).toEqual({ replies: [], waiting: 0 });
+  expect(await event("resume", "completed", { hasReply: true })).toEqual({ replies: ["resume"], waiting: 0 });
+});

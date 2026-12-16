@@ -29,6 +29,7 @@ const api: CoordinatorApi = {
   makePrimary: async () => ({ data: [] }),
   addAccount: async () => ({ data: { id: "bot1/acc2", macosUser: "bot1", accountNumber: 2, connection: "disconnected", authentication: "unknown", rateLimits: [], activeTurns: 0, lastAssignedAt: null } }),
   startAccountLogin: async () => ({ data: { accountId: "bot1/acc2", method: "device_code", verificationUrl: "https://auth.example.test", userCode: "ABCD-EFGH", expiresAt: 1 } }),
+  logoutAccount: async () => ({ data: {} }),
   cancelAccountLogin: async () => ({ data: {} }),
   startLogin: async () => ({ data: { challengeId: "challenge" } }),
   completeLogin: async () => ({ data: { authenticated: true } }),

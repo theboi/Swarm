@@ -335,7 +335,7 @@ async function createRuntime(config: SwarmConfig) {
             }))
             .catch((error) => logger.error("interruptAudit", { event: "interrupted_audit_failed", account: event.accountId, threadId: event.threadId, turnId: event.turnId, error: error instanceof Error ? error.message : "failed" }));
         }
-        publishRuntimeEvent(event.type, { accountId: event.accountId, ...(event.threadId ? { threadId: event.threadId } : {}), ...(event.turnId ? { turnId: event.turnId } : {}), ...(event.state ? { state: event.state } : {}), ...(event.historical ? { historical: true } : {}) });
+        publishRuntimeEvent(event.type, { accountId: event.accountId, ...(event.threadId ? { threadId: event.threadId } : {}), ...(event.turnId ? { turnId: event.turnId } : {}), ...(event.state ? { state: event.state } : {}), ...(event.historical ? { historical: true } : {}), ...(event.hasReply ? { hasReply: true } : {}) });
       });
       if (supportsInteractiveLogin(handle.account) && loginCoordinator) loginCoordinator.bindAppServer(handle.account, client);
       return client;
@@ -699,6 +699,13 @@ async function createRuntime(config: SwarmConfig) {
       return connected;
     },
     disconnectAccount: (id) => accounts.disconnect(id),
+    logoutAccount: async (id) => {
+      const client = await loginClient(id);
+      await client.logoutAccount();
+      await loginCoordinator?.cancel(id).catch(() => undefined);
+      clearLoginExpiry(id);
+      await accounts.rejectAuthentication(id, "ACCOUNT_AUTH_REQUIRED");
+    },
     openTerminal: (id) => accounts.openTerminal(id),
     refreshRateLimits: async (id) => {
       const updated = await updateRateLimits(id);

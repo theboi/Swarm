@@ -38,8 +38,8 @@ function Page({ route, api, onOpenAccountChat, onOpenThread, onOpenLaunchedChat,
 function AuthenticatedApp({ api }: { api: CoordinatorApi }) {
   const [route, setRoute] = useState(() => parseAppRoute(window.location));
   const [selectedChat, setSelectedChat] = useState<ChatSelection | null>(null);
-  const { snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled } = useCoordinatorStore();
-  useMessageQueueDelivery({ snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled, api });
+  const { snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled, replyTurnIds } = useCoordinatorStore();
+  useMessageQueueDelivery({ snapshot, refresh, markTurnActive, activeTurnKeys, limitExhaustedTurnKeys, isTurnSettled, replyTurnIds, api });
   const synchronizeRoute = useCallback(() => {
     const nextRoute = parseAppRoute(window.location);
     if (`${window.location.pathname}${window.location.search}` !== nextRoute.canonicalPath) window.history.replaceState(null, "", nextRoute.canonicalPath);

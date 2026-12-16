@@ -14,7 +14,7 @@ import type { MarkdownDocument } from "../api.js";
 import type { ChatTarget } from "./ChatsPage/types.js";
 import { SubagentChatDialog } from "./ChatsPage/SubagentChatDialog.js";
 import { useChatDraft } from "./ChatsPage/useChatDraft.js";
-import { enqueueMessage, useMessageQueue } from "./ChatsPage/messageQueue.js";
+import { enqueueMessage } from "./ChatsPage/messageQueue.js";
 import { QueuedMessages } from "./ChatsPage/QueuedMessages/index.js";
 import { subagentReferences, hasActiveDescendant } from "./ChatsPage/subagents.js";
 import { turnIdFromStart, queuedTurnFromStart } from "./ChatsPage/turnStart.js";
@@ -118,8 +118,6 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const [transcriptRevision, setTranscriptRevision] = useState(0);
   const [scrollRequest, setScrollRequest] = useState(0);
   const [draft, setDraft] = useChatDraft(accountId, isDraftChat ? null : threadId);
-  const queuedMessages = useMessageQueue();
-  const hasQueuedMessages = !isDraftChat && queuedMessages.some(message => message.accountId === accountId && message.threadId === threadId);
   const [models, setModels] = useState<ChatModelOption[]>([]);
   const [executionSettings, setExecutionSettings] = useState<ChatExecutionSettings>({ permissionMode: "ask_for_approval" });
   const [settingsByChat, setSettingsByChat] = useState<Record<string, ChatExecutionSettings>>(readChatExecutionSettings);
@@ -132,7 +130,9 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const [moveTarget, setMoveTarget] = useState<AccountId | null>(null);
   const [moving, setMoving] = useState(false);
   const [pendingSteer, setPendingSteer] = useState<{ accountId: AccountId; threadId: string; text: string } | null>(null);
-  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<ChatTarget | null>(null);
+  const rowPress = useRef<{ timer: number; x: number; y: number; pointerId: number; triggered: boolean } | null>(null);
+  useEffect(() => () => window.clearTimeout(rowPress.current?.timer), []);
   const [renameDraft, setRenameDraft] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [resumeUpdating, setResumeUpdating] = useState(false);
@@ -360,14 +360,19 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
     setIsDraftChat(false);
   };
 
+  const openRename = (thread: ThreadSummary) => {
+    if (!api.renameThread) return;
+    setRenameDraft(thread.name?.trim() || "Unnamed chat");
+    setRenameTarget({ accountId: thread.accountId, threadId: thread.id });
+  };
+
   const chooseThread = (nextThreadId: string) => {
     if (nextThreadId === threadId && selectedThread) {
       if (compact) {
         setPickerOpen(false);
         return;
       }
-      setRenameDraft(selectedThread.name?.trim() || "Unnamed chat");
-      setRenameOpen(true);
+      openRename(selectedThread);
       return;
     }
     setPendingSteer(null);
@@ -487,7 +492,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
 
   const sendMessage = async () => {
     const text = draft.trim();
-    if (!accountId || !text || isWorking || hasQueuedMessages || resumeNeedsSignIn || (!isDraftChat && !selectedThread)) return;
+    if (!accountId || !text || isWorking || resumeNeedsSignIn || (!isDraftChat && !selectedThread)) return;
     const turnSettings = normalizeExecutionSettings(models, executionSettings);
     try {
       if (isDraftChat) {
@@ -561,7 +566,7 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
   const canInterrupt = Boolean(selectedThread && accountId && latestTurnId && (isThinking || selectedThread.capabilities.canInterrupt));
   const selectedChatName = isDraftChat ? "New chat" : selectedThread?.name ?? "No chat selected";
   const resumeNeedsSignIn = selectedAccount?.authentication === "unauthenticated" || selectedAccount?.connection === "action_required";
-  const canSend = Boolean(accountId && (isDraftChat || selectedThread) && !isWorking && !hasQueuedMessages && !resumeNeedsSignIn);
+  const canSend = Boolean(accountId && (isDraftChat || selectedThread) && !isWorking && !resumeNeedsSignIn);
   const scrollToBottom = () => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   };
@@ -654,14 +659,15 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
 
   const renameChat = async () => {
     const name = renameDraft.trim();
-    if (!accountId || !selectedThread || !name || !api.renameThread) return;
+    if (!renameTarget || !name || !api.renameThread) return;
+    const { accountId, threadId } = renameTarget;
     setRenaming(true);
     try {
-      const result = await api.renameThread(accountId, selectedThread.id, name);
+      const result = await api.renameThread(accountId, threadId, name);
       if ("error" in result && result.error) return reportError(result.error.message);
-      setThreadsByAccount((current) => ({ ...current, [accountId]: (current[accountId] ?? []).map((thread) => thread.id === selectedThread.id ? { ...thread, name } : thread) }));
-      if (createdThread?.id === selectedThread.id) setCreatedThread({ ...createdThread, name });
-      setRenameOpen(false);
+      setThreadsByAccount((current) => ({ ...current, [accountId]: (current[accountId] ?? []).map((thread) => thread.id === threadId ? { ...thread, name } : thread) }));
+      if (createdThread?.id === threadId && createdThread.accountId === accountId) setCreatedThread({ ...createdThread, name });
+      setRenameTarget(null);
       report("Chat renamed.");
     } catch { reportError("Unable to rename this chat."); }
     finally { setRenaming(false); }
@@ -690,8 +696,8 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
     actionButtons: <EdenButton density="superCompact" appearance="borderless" isFloating={false} disabled={!moveTarget || moving} onClick={() => void moveToAccount()}>{moving ? "Moving…" : `Move to ${moveTarget ?? "account"}`}</EdenButton>,
   });
   const renameModal = useEdenModal({
-    title: "Rename chat", size: "compact", open: renameOpen, dismissible: !renaming,
-    onClose: () => setRenameOpen(false),
+    title: "Rename chat", size: "compact", open: renameTarget !== null, dismissible: !renaming,
+    onClose: () => setRenameTarget(null),
     content: <EdenField label="Chat name" value={renameDraft} onChange={event => setRenameDraft(event.target.value)} />,
     actionButtons: <EdenButton density="superCompact" appearance="borderless" isFloating={false} disabled={!renameDraft.trim() || renaming} onClick={() => void renameChat()}>{renaming ? "Renaming…" : "Rename"}</EdenButton>,
   });
@@ -705,12 +711,31 @@ export function ChatsPage({ snapshot, api, initialThreadId, initialTarget, initi
             const hasUnread = unreadTurnKeys.has(threadKey);
             const needsAttention = attentionTurnKeys.has(threadKey);
             const status = thinking ? "Thinking" : waitingForLimit ? "Waiting for limit" : thread.capabilities.canSteer ? "Working" : "Ready for messages";
-            return <EdenListCardItem aria-label={name} title={name} selected={!compact && thread.id === threadId} onClick={() => chooseThread(thread.id)}
+            return <EdenListCardItem aria-label={name} title={name} selected={!compact && thread.id === threadId} onClick={(event) => {
+              const suppress = rowPress.current?.triggered && event.detail !== 0;
+              rowPress.current = null;
+              if (!suppress) chooseThread(thread.id);
+            }}
+              onPointerDown={(event) => {
+                window.clearTimeout(rowPress.current?.timer);
+                rowPress.current = null;
+                if (!compact || event.pointerType !== "touch" || !event.isPrimary || !api.renameThread) return;
+                const press = { timer: 0, x: event.clientX, y: event.clientY, pointerId: event.pointerId, triggered: false };
+                press.timer = window.setTimeout(() => { press.triggered = true; openRename(thread); }, 500);
+                rowPress.current = press;
+              }}
+              onPointerMove={(event) => {
+                const press = rowPress.current;
+                if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) window.clearTimeout(press.timer);
+              }}
+              onPointerUp={() => window.clearTimeout(rowPress.current?.timer)}
+              onPointerCancel={() => window.clearTimeout(rowPress.current?.timer)}
+              onContextMenu={(event) => { if (compact && rowPress.current) event.preventDefault(); }}
               leading={thinking ? <span className="loading-spinner" role="img" aria-label={`${name} working`} /> : <EdenIcon name="messageSquarePlus" aria-hidden="true" size={16} />}
               metadata={<span className="thread-picker__status">{status}</span>}
               trailing={<span className="thread-picker__trailing">{hasUnread ? <span className="notification-dot" role="img" aria-label={`${name} has an unread reply`} /> : needsAttention ? <span className="notification-dot" role="img" aria-label={`${name} needs attention`} /> : null}<EdenIcon name="chevronRight" aria-hidden="true" size={16} /></span>} />;
           }} /></div>
-          {selectedAccount ? <ChatAccountUsage key={selectedAccount.id} account={selectedAccount} /> : null}
+          {selectedAccount ? <ChatAccountUsage key={selectedAccount.id} account={selectedAccount} api={api} onRefresh={onRefresh} /> : null}
         </aside>;
 
   return (

@@ -67,6 +67,32 @@ describe("ChatsPage", () => {
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible());
     expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveFocus();
   });
+  it("places account sign-in and sign-out after the expanded weekly usage bar", async () => {
+    setViewport(1440);
+    const user = userEvent.setup();
+    const account = { ...chatSnapshot.accounts[0]!, id: "claudiothe" as const, authentication: "authenticated" as const };
+    const snapshot = { ...chatSnapshot, accounts: [account], threads: [] };
+    const logoutAccount = vi.fn(async () => ({ data: {} }));
+    const startAccountLogin = vi.fn(async () => ({ data: { accountId: account.id, method: "device_code" as const, verificationUrl: "https://auth.example.test/device", userCode: "ABCD-EFGH", expiresAt: Date.now() + 60_000 } }));
+    const accountApi = { ...api, logoutAccount, startAccountLogin, cancelAccountLogin: async () => ({ data: {} }) };
+    const view = render(<ChatsPage snapshot={snapshot} api={accountApi} />);
+
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Usage limits for claudiothe" }));
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    expect(signOut).toHaveClass("density-superCompact", "appearance-secondary");
+    expect(screen.getByText("Weekly remaining").compareDocumentPosition(signOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(signOut);
+    expect(logoutAccount).toHaveBeenCalledWith("claudiothe");
+
+    view.rerender(<ChatsPage snapshot={{ ...snapshot, accounts: [{ ...account, authentication: "unauthenticated" }] }} api={accountApi} />);
+    const signIn = screen.getByRole("button", { name: "Sign in" });
+    expect(signIn).toHaveClass("density-superCompact", "appearance-primary");
+    await user.click(signIn);
+    expect(startAccountLogin).toHaveBeenCalledWith("claudiothe", "device_code");
+    expect(await screen.findByRole("dialog", { name: "Sign in to claudiothe" })).toHaveTextContent("ABCD-EFGH");
+  });
+
   it("expands compact usage into the Accounts bars with percentages and reset times", async () => {
     setViewport(1440);
     const user = userEvent.setup();
@@ -525,6 +551,37 @@ describe("ChatsPage", () => {
     expect(steerTurn).toHaveBeenCalledWith("bot3", "thread-2", "turn-live", "Use the new requirements.");
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
     expect(screen.queryByRole("status", { name: "Pending steer" })).not.toBeInTheDocument();
+  });
+
+  it("renames a mobile chat by holding its row without opening the conversation", async () => {
+    setViewport(390);
+    const user = userEvent.setup();
+    const renameThread = vi.fn(api.renameThread);
+    render(<ChatsPage snapshot={chatSnapshot} api={{ ...api, renameThread }} />);
+    const row = screen.getByRole("button", { name: "U1 · Coordinator UI" });
+    const pointer = (type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x });
+      Object.assign(event, { pointerType: "touch", pointerId: 1, isPrimary: true });
+      fireEvent(row, event);
+    };
+
+    pointer("pointerdown", 0);
+    pointer("pointermove", 30);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)); });
+    expect(screen.queryByRole("dialog", { name: "Rename chat" })).not.toBeInTheDocument();
+
+    pointer("pointerdown", 0);
+    const dialog = await screen.findByRole("dialog", { name: "Rename chat" });
+    pointer("pointerup", 0);
+    fireEvent.click(row, { detail: 1 });
+    const input = within(dialog).getByRole("textbox", { name: "Chat name" });
+    await user.clear(input);
+    await user.type(input, "Mobile plan");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(renameThread).toHaveBeenCalledWith("bot3", "thread-2", "Mobile plan");
+    expect(await screen.findByRole("button", { name: "Mobile plan" })).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
   });
 
   it("opens a rename overlay when the selected chat is clicked again", async () => {

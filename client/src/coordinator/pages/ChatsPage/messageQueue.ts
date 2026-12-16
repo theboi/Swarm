@@ -23,6 +23,8 @@ type QueuedMessage = {
   settings: ChatExecutionSettings;
   state: "queued" | "sending" | "failed";
   error?: string;
+  afterReply?: string;
+  retryRequested?: boolean;
 };
 const STORAGE_KEY = "swarm.chat.queue.v1";
 const listeners = new Set<() => void>();
@@ -54,6 +56,10 @@ function decode(raw: string): QueuedMessage[] {
         entry.settings &&
         typeof entry.settings === "object" &&
         ["queued", "sending", "failed"].includes(entry.state),
+    ).map((entry) =>
+      entry.state === "failed" && typeof entry.error === "string" && entry.error.startsWith("Automatic queue delivery requires HTTPS")
+        ? { ...entry, state: "queued", error: undefined }
+        : entry,
     );
   } catch {
     return [];
@@ -107,7 +113,7 @@ export function retryMessage(id: string) {
   change((entries) =>
     entries.map((entry) =>
       entry.id === id && entry.state === "failed"
-        ? { ...entry, state: "queued", error: undefined }
+        ? { ...entry, state: "queued", error: undefined, retryRequested: true }
         : entry,
     ),
   );
@@ -121,7 +127,7 @@ function updateMessage(id: string, update: Partial<QueuedMessage>) {
 function useDeliveryOwner() {
   const [owner, setOwner] = useState(false);
   useEffect(() => {
-    if (!navigator.locks) return;
+    if (!navigator.locks) { setOwner(true); return; }
     let disposed = false;
     let pending = false;
     let release: (() => void) | undefined;
@@ -164,6 +170,7 @@ export function useMessageQueueDelivery({
   snapshot,
   activeTurnKeys,
   limitExhaustedTurnKeys,
+  replyTurnIds,
   api,
   markTurnActive,
   refresh,
@@ -172,6 +179,7 @@ export function useMessageQueueDelivery({
   snapshot: CoordinatorSnapshot | null;
   activeTurnKeys: ReadonlySet<string>;
   limitExhaustedTurnKeys: ReadonlySet<string>;
+  replyTurnIds: ReadonlyMap<string, string>;
   api: Pick<CoordinatorApi, "startTurn">;
   markTurnActive: (
     accountId: string,
@@ -187,30 +195,9 @@ export function useMessageQueueDelivery({
 }) {
   const entries = useMessageQueue();
   const owner = useDeliveryOwner();
-  const awaitingResponse = useRef(
-    new Map<
-      string,
-      {
-        accountId: string;
-        threadId: string;
-        turnId?: string;
-        observedActive: boolean;
-      }
-    >(),
-  );
+  const consumedReplies = useRef(new Map<string, string>());
   useEffect(() => {
-    if (!snapshot) return;
-    if (!navigator.locks) {
-      for (const entry of entries)
-        if (entry.state === "queued")
-          updateMessage(entry.id, {
-            state: "failed",
-            error:
-              "Automatic queue delivery requires HTTPS or localhost and a browser with Web Locks. Your message is saved; remove it to send manually.",
-          });
-      return;
-    }
-    if (!owner) return;
+    if (!snapshot || !owner) return;
     const busy = (key: string) =>
       activeTurnKeys.has(key) ||
       snapshot.threads.some(
@@ -218,14 +205,10 @@ export function useMessageQueueDelivery({
           `${thread.accountId}\u0000${thread.id}` === key &&
           thread.activity === "active",
       );
-    for (const [key, pending] of awaitingResponse.current) {
-      if (
-        pending.turnId &&
-        isTurnSettled(pending.accountId, pending.threadId, pending.turnId)
-      )
-        awaitingResponse.current.delete(key);
-      else if (busy(key)) pending.observedActive = true;
-      else if (pending.observedActive) awaitingResponse.current.delete(key);
+    for (const [key, reply] of replyTurnIds) {
+      if (!entries.some((entry) => `${entry.accountId}\u0000${entry.threadId}` === key)) {
+        consumedReplies.current.set(key, reply);
+      }
     }
     const seen = new Set<string>();
     for (const entry of entries) {
@@ -254,13 +237,13 @@ export function useMessageQueueDelivery({
             record.state,
           ),
       );
+      const reply = replyTurnIds.get(key);
       if (
+        !reply || (!entry.retryRequested && (reply === entry.afterReply || reply === consumedReplies.current.get(key))) ||
         entry.state !== "queued" ||
         inFlight.has(entry.id) ||
-        awaitingResponse.current.has(key) ||
         busy(key) ||
-        !thread ||
-        thread.archived ||
+        thread?.archived ||
         !account ||
         account.connection !== "connected" ||
         account.authentication !== "authenticated" ||
@@ -273,8 +256,15 @@ export function useMessageQueueDelivery({
         )
       )
         continue;
+      // Read the latest persisted head before claiming it, including changes from other tabs.
+      const head = decode(read()).find((message) => message.accountId === entry.accountId && message.threadId === entry.threadId);
+      if (head?.id !== entry.id || head.state !== "queued" || (head.afterReply === reply && !head.retryRequested)) continue;
       inFlight.add(entry.id);
-      updateMessage(entry.id, { state: "sending", error: undefined });
+      consumedReplies.current.set(key, reply);
+      change((current) => current.map((message) => message.accountId !== entry.accountId || message.threadId !== entry.threadId
+        ? message
+        : message.id === entry.id ? { ...message, afterReply: reply, state: "sending", error: undefined, retryRequested: false } : { ...message, afterReply: reply }));
+
       const job = (async () => {
         try {
           const result = await api.startTurn(
@@ -292,18 +282,8 @@ export function useMessageQueueDelivery({
             return;
           }
           const turnId = turnIdFromStart(result.data);
-          if (
-            !turnId ||
-            !isTurnSettled(entry.accountId, entry.threadId, turnId)
-          ) {
-            awaitingResponse.current.set(key, {
-              accountId: entry.accountId,
-              threadId: entry.threadId,
-              turnId,
-              observedActive: false,
-            });
-            if (!queuedTurnFromStart(result.data) && turnId)
-              markTurnActive(entry.accountId, entry.threadId, turnId);
+          if (turnId && !queuedTurnFromStart(result.data) && !isTurnSettled(entry.accountId, entry.threadId, turnId)) {
+            markTurnActive(entry.accountId, entry.threadId, turnId);
           }
           change((current) =>
             current.filter((message) => message.id !== entry.id),
@@ -327,6 +307,7 @@ export function useMessageQueueDelivery({
     snapshot,
     activeTurnKeys,
     limitExhaustedTurnKeys,
+    replyTurnIds,
     api,
     markTurnActive,
     refresh,

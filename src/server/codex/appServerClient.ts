@@ -58,6 +58,7 @@ export interface NormalizedAppServerEvent {
   turnId?: string;
   state?: string;
   historical?: boolean;
+  hasReply?: boolean;
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -121,6 +122,7 @@ export class AppServerClient {
   private readonly transcriptReads = new Map<string, Promise<void>>();
   private readonly unloadedThreadIds = new Set<string>();
   private readonly turnSettingsByThread = new Map<string, ChatExecutionSettings>();
+  private readonly replyTurns = new Set<string>();
   private readonly eventListeners = new Set<(event: NormalizedAppServerEvent) => void>();
   private needsTranscriptRecovery = false;
   private readonly workspaceRootOverride: string | undefined;
@@ -181,6 +183,11 @@ export class AppServerClient {
   async startBrowserLogin(): Promise<ProfileLoginChallenge> {
     const response = await this.rpc.request<unknown>("account/login/start", { type: "chatgpt" });
     return this.normalizeLoginChallenge(response, "same_mac_browser");
+  }
+
+  async logoutAccount(): Promise<void> {
+    this.requireTransport();
+    await this.rpc.request("account/logout");
   }
 
   async cancelLogin(loginId: string): Promise<void> {
@@ -496,7 +503,16 @@ export class AppServerClient {
       : notification.method === "turn/completed" && turn
         ? turnActivityState(turn) ?? "completed"
         : notification.method.slice("turn/".length);
-    if (notification.method.startsWith("turn/")) this.emit({ type: "turn", accountId: this.account, threadId: typeof threadId === "string" ? threadId : undefined, turnId, state });
+    const item = object(recordParams.item);
+    const turnKey = typeof threadId === "string" && turnId ? JSON.stringify([threadId, turnId]) : undefined;
+    if (turnKey && notification.method === "item/completed" && item?.type === "agentMessage"
+      && (item.phase == null || item.phase === "final_answer") && typeof item.text === "string" && item.text.trim()) {
+      this.replyTurns.add(turnKey);
+    }
+    if (notification.method.startsWith("turn/")) {
+      const hasReply = notification.method === "turn/completed" && turnKey ? this.replyTurns.delete(turnKey) && state === "completed" : false;
+      this.emit({ type: "turn", accountId: this.account, threadId: typeof threadId === "string" ? threadId : undefined, turnId, state, ...(hasReply ? { hasReply } : {}) });
+    }
     else if (notification.method.startsWith("thread/")) this.emit({ type: "thread", accountId: this.account, threadId: typeof threadId === "string" ? threadId : undefined, state: notification.method.slice("thread/".length) });
     else if (notification.method === "account/rateLimits/updated") this.emit({ type: "rate_limit", accountId: this.account, state: "updated" });
     else if (notification.method === "account/updated") this.emit({ type: "account", accountId: this.account, state: "updated" });
