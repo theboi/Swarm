@@ -18,3 +18,19 @@ it("offers only appearance navigation and switches the selected color theme", ()
   expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "false");
   expect(document.documentElement).toHaveAttribute("data-theme", "light");
 });
+
+
+it("saves the chat completion sound preference on this device", () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  const settings = <AppearanceProvider><AppearanceSettings onNavigate={() => {}} /></AppearanceProvider>;
+  const { unmount } = render(settings);
+  expect(screen.getByRole("switch", { name: "Chat completion sound" })).toBeChecked();
+  fireEvent.click(screen.getByRole("switch", { name: "Chat completion sound" }));
+  unmount();
+  render(settings);
+  expect(screen.getByRole("switch", { name: "Chat completion sound" })).not.toBeChecked();
+});

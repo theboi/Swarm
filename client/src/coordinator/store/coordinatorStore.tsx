@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import type { CoordinatorSnapshot, PendingApproval } from "../../shared/contracts.js";
 import type { CoordinatorApi } from "../api.js";
+import { listenForCompletionSoundGesture, playCompletionSound } from "./completionSound.js";
 import { startUsagePolling } from "./usagePolling.js";
 
 interface CoordinatorStoreValue {
@@ -54,12 +55,9 @@ export function classifyRealtimeMessage(value: unknown, currentSequence: number)
   return { kind: "event", sequence: message.sequence as number };
 }
 
-export function completionNotificationUpdate(unread: ReadonlySet<string>, notifiedCompletionIds: ReadonlyMap<string, string>, key: string, turnId: unknown, state: unknown, historical = false): { unread: ReadonlySet<string>; notifiedCompletionIds: ReadonlyMap<string, string> } {
-  if (state !== "completed" || historical || typeof turnId !== "string" || !turnId || notifiedCompletionIds.get(key) === turnId) return { unread, notifiedCompletionIds };
-  return {
-    unread: unread.has(key) ? unread : new Set([...unread, key]),
-    notifiedCompletionIds: new Map([...notifiedCompletionIds, [key, turnId]]),
-  };
+export function recordCompletedTurn(notifiedCompletionIds: ReadonlyMap<string, string>, key: string, turnId: unknown, state: unknown, historical = false): ReadonlyMap<string, string> {
+  if (state !== "completed" || historical || typeof turnId !== "string" || !turnId || notifiedCompletionIds.get(key) === turnId) return notifiedCompletionIds;
+  return new Map(notifiedCompletionIds).set(key, turnId);
 }
 
 export function clearUnreadTurn(current: ReadonlySet<string>, key: string): ReadonlySet<string> {
@@ -146,6 +144,7 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
   }, [api]);
 
   useEffect(() => startUsagePolling(refreshUsage), [refreshUsage]);
+  useEffect(listenForCompletionSoundGesture, []);
 
   useEffect(() => {
     try { window.localStorage.setItem(UNREAD_STORAGE_KEY, JSON.stringify([...unreadTurnKeys])); } catch { /* storage is optional */ }
@@ -212,14 +211,13 @@ export function CoordinatorStoreProvider({ api, children }: { api: CoordinatorAp
           if (message.type === "turn" && accountId && threadId) {
             queueTranscript(accountId, threadId);
             const key = `${accountId}\u0000${threadId}`;
-            setUnreadTurnKeys((current) => {
-              const update = completionNotificationUpdate(current, notifiedCompletionIdsRef.current, key, eventPayload?.turnId, eventPayload?.state, eventPayload?.historical === true);
-              if (update.notifiedCompletionIds !== notifiedCompletionIdsRef.current) {
-                notifiedCompletionIdsRef.current = update.notifiedCompletionIds;
-                try { window.localStorage.setItem(NOTIFIED_COMPLETIONS_STORAGE_KEY, JSON.stringify([...update.notifiedCompletionIds])); } catch { /* storage is optional */ }
-              }
-              return update.unread;
-            });
+            const completed = recordCompletedTurn(notifiedCompletionIdsRef.current, key, eventPayload?.turnId, eventPayload?.state, eventPayload?.historical === true);
+            if (completed !== notifiedCompletionIdsRef.current) {
+              notifiedCompletionIdsRef.current = completed;
+              try { window.localStorage.setItem(NOTIFIED_COMPLETIONS_STORAGE_KEY, JSON.stringify([...completed])); } catch { /* storage is optional */ }
+              setUnreadTurnKeys((current) => current.has(key) ? current : new Set(current).add(key));
+              void playCompletionSound();
+            }
             if (eventPayload?.state === "started") {
               setReplyTurnIds((current) => {
                 if (!current.has(key)) return current;

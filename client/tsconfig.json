@@ -2,6 +2,7 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "incremental": true,
     "preserveSymlinks": true,
     "plugins": [{ "name": "next" }],

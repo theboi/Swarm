@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { acknowledgeApprovalsForThread, classifyRealtimeMessage, clearUnreadTurn, completionNotificationUpdate, unreadApprovalTurnKeys } from "./coordinatorStore.js";
+import { acknowledgeApprovalsForThread, classifyRealtimeMessage, clearUnreadTurn, recordCompletedTurn, unreadApprovalTurnKeys } from "./coordinatorStore.js";
 import * as coordinatorStore from "./coordinatorStore.js";
 
 describe("coordinator realtime messages", () => {
@@ -22,23 +22,20 @@ describe("coordinator realtime messages", () => {
     expect(classifyRealtimeMessage({ type: "rate_limit", sequence: 5, payload: {} }, 4)).toEqual({ kind: "event", sequence: 5 });
   });
 
-  it("marks only completed replies unread and clears the exact chat when it is opened", () => {
-    const first = completionNotificationUpdate(new Set(), new Map(), "bot3\u0000thread-1", "turn-1", "completed");
-    const ignored = completionNotificationUpdate(first.unread, first.notifiedCompletionIds, "bot3\u0000thread-2", "turn-2", "limit_exhausted");
-    const historical = completionNotificationUpdate(ignored.unread, ignored.notifiedCompletionIds, "bot3\u0000thread-old", "turn-old", "completed", true);
-
-    expect([...historical.unread]).toEqual(["bot3\u0000thread-1"]);
-    expect([...clearUnreadTurn(historical.unread, "bot3\u0000thread-1")]).toEqual([]);
+  it("records live successful completions and clears the exact chat when it is opened", () => {
+    const key = "bot3\u0000thread-1";
+    const first = recordCompletedTurn(new Map(), key, "turn-1", "completed");
+    expect(first.get(key)).toBe("turn-1");
+    expect(recordCompletedTurn(first, key, "limited", "limit_exhausted")).toBe(first);
+    expect(recordCompletedTurn(first, key, "old", "completed", true)).toBe(first);
+    expect([...clearUnreadTurn(new Set([key]), key)]).toEqual([]);
   });
 
-  it("does not notify twice when the same completed turn is replayed after its chat was opened", () => {
-    const first = completionNotificationUpdate(new Set(), new Map(), "bot3\u0000thread-1", "turn-1", "completed");
-    const read = clearUnreadTurn(first.unread, "bot3\u0000thread-1");
-    const replayed = completionNotificationUpdate(read, first.notifiedCompletionIds, "bot3\u0000thread-1", "turn-1", "completed");
-    const nextTurn = completionNotificationUpdate(replayed.unread, replayed.notifiedCompletionIds, "bot3\u0000thread-1", "turn-2", "completed");
-
-    expect([...replayed.unread]).toEqual([]);
-    expect([...nextTurn.unread]).toEqual(["bot3\u0000thread-1"]);
+  it("deduplicates repeated completed turns and records the next completion", () => {
+    const key = "bot3\u0000thread-1";
+    const first = recordCompletedTurn(new Map(), key, "turn-1", "completed");
+    expect(recordCompletedTurn(first, key, "turn-1", "completed")).toBe(first);
+    expect(recordCompletedTurn(first, key, "turn-2", "completed").get(key)).toBe("turn-2");
   });
 
   it("acknowledges only the pending approvals belonging to the chat that was opened", () => {

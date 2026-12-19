@@ -377,3 +377,7 @@ separate. Use the existing dashboard login credentials and authenticator.
 Inspect with `launchctl print gui/$(id -u)/com.swarm.test`. Logs are under
 `.data/swarm.stdout.log` and `.data/swarm.stderr.log`. The original
 `com.edenmind.swarm` service remains unchanged on ports 4310/4311.
+
+## Audio credit
+
+The chat completion sound is [New Notification 056 by Universfield](https://pixabay.com/sound-effects/technology-new-notification-056-494256/), used under the [Pixabay Content License](https://pixabay.com/service/license-summary/).

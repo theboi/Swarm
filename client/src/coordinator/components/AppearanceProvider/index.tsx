@@ -3,7 +3,7 @@
 import { Theme } from "@radix-ui/themes";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
-type AppearanceTheme = "dark" | "light";
+export type AppearanceTheme = "dark" | "light";
 type Appearance = { theme: AppearanceTheme; setTheme: (theme: AppearanceTheme) => void };
 const AppearanceContext = createContext<Appearance | null>(null);
 const STORAGE_KEY = "swarm.appearance.v1";
@@ -34,8 +34,10 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
   return <AppearanceContext.Provider value={value}><Theme appearance={theme} accentColor="green" radius="large">{children}</Theme></AppearanceContext.Provider>;
 }
 
-export function useAppearance(): Appearance {
+export function useAppearance(): Appearance;
+export function useAppearance(options: { optional: true }): Appearance | null;
+export function useAppearance(options?: { optional: true }): Appearance | null {
   const appearance = useContext(AppearanceContext);
-  if (!appearance) throw new Error("useAppearance must be used within an AppearanceProvider");
+  if (!appearance && !options?.optional) throw new Error("useAppearance must be used within an AppearanceProvider");
   return appearance;
 }
